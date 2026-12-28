@@ -189,6 +189,14 @@ function draw() {
 function handles() {
   return [X + (sel.x + sel.w) * zoom, Y + (sel.y + sel.h) * zoom];
 }
+function outlineBox(g, x, y, width, height) {
+  g.strokeStyle = "#111";
+  g.strokeRect(x, y, width, height);
+  g.setLineDash([5, 4]);
+  g.strokeStyle = "white";
+  g.strokeRect(x, y, width, height);
+  g.setLineDash([]);
+}
 function overlay() {
   let g = ctx(over),
     w = over.width,
@@ -209,9 +217,20 @@ function overlay() {
     )
       g.fillRect(X, Math.round(Y + j * zoom), W * zoom, 1);
   }
-  $("#selection").textContent = sel
-    ? "選択  " + sel.w + " × " + sel.h + " px"
+  const preview = drag?.type === "rectangle" ? drag : null;
+  const area = preview ? preview.area : sel;
+  $("#selection").textContent = area
+    ? "選択  " + area.w + " × " + area.h + " px"
     : "";
+  if (preview) {
+    if (area) {
+      g.fillStyle = "rgba(255,121,87,.22)";
+      g.fillRect(X + area.x * zoom, Y + area.y * zoom, area.w * zoom, area.h * zoom);
+    }
+    const { x, y, w, h } = preview.frame;
+    outlineBox(g, X + x * zoom, Y + y * zoom, w * zoom, h * zoom);
+    return;
+  }
   if (sel) {
     let [x, y] = handles(),
       a = X + sel.x * zoom,
@@ -221,12 +240,7 @@ function overlay() {
     g.imageSmoothingEnabled = false;
     g.drawImage(sel.mask, X, Y, W * zoom, H * zoom);
     g.restore();
-    g.strokeStyle = "#111";
-    g.strokeRect(a, b, x - a, y - b);
-    g.setLineDash([5, 4]);
-    g.strokeStyle = "white";
-    g.strokeRect(a, b, x - a, y - b);
-    g.setLineDash([]);
+    outlineBox(g, a, b, x - a, y - b);
     g.fillStyle = "#ff7859";
     g.fillRect(x - 5, y - 5, 10, 10);
     g.strokeRect(x - 5, y - 5, 10, 10);
@@ -918,8 +932,8 @@ function hit(x, y) {
     if (Math.abs(dx) < 10) return "scale";
     if (Math.abs(dx - 20) < 10) return "rotate";
   }
+  if (x < 0 || y < 0 || x >= W || y >= H) return;
   if (
-    tool <= 4 &&
     ctx(sel.mask).getImageData(Math.floor(x), Math.floor(y), 1, 1).data[3]
   )
     return "move";
@@ -959,10 +973,36 @@ function paint(d, x, y) {
   target.restore();
 }
 over.oncontextmenu = (e) => e.preventDefault();
-over.onpointerdown = (e) => {
+// Keep the drag frame in workspace coordinates. Only the selected pixels
+// are clipped to the document, and the mask is created once on release.
+function updateRectangle(d, x, y, square) {
+  let a = Math.round(d.x), b = Math.round(d.y);
+  let w = Math.round(x) - a, h = Math.round(y) - b;
+  if (square) {
+    a = Math.max(0, Math.min(W, a));
+    b = Math.max(0, Math.min(H, b));
+    const left = x < a || (x === a && a === W);
+    const up = y < b || (y === b && b === H);
+    const side = Math.min(
+      Math.round(Math.max(Math.abs(x - a), Math.abs(y - b))),
+      left ? a : W - a, up ? b : H - b,
+    );
+    w = left ? -side : side;
+    h = up ? -side : side;
+  }
+  d.frame = { x: a, y: b, w, h };
+  const x0 = Math.max(0, Math.min(a, a + w));
+  const y0 = Math.max(0, Math.min(b, b + h));
+  const x1 = Math.min(W, Math.max(a, a + w));
+  const y1 = Math.min(H, Math.max(b, b + h));
+  d.area = x1 > x0 && y1 > y0
+    ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+    : null;
+}
+stage.onpointerdown = (e) => {
   if (drag) return;
   document.activeElement.blur();
-  over.setPointerCapture(e.pointerId);
+  stage.setPointerCapture(e.pointerId);
   let [x, y] = point(e),
     ix = Math.floor(x),
     iy = Math.floor(y),
@@ -981,11 +1021,15 @@ over.onpointerdown = (e) => {
     magnify(zoom * (e.button === 2 ? 0.8 : 1.25), x * zoom + X, y * zoom + Y);
     return;
   }
-  if (tool === 1) {
-    // Start margin drags at the closest edge, including the right and bottom boundaries.
-    d.x = Math.max(0, Math.min(W, x));
-    d.y = Math.max(0, Math.min(H, y));
-  } else if (ix < 0 || iy < 0 || ix >= W || iy >= H) return;
+  const outside = ix < 0 || iy < 0 || ix >= W || iy >= H;
+  if (tool === 1 || (tool === 0 && outside && e.button === 0)) {
+    sel = null;
+    drag = { ...d, type: "rectangle" };
+    updateRectangle(drag, x, y, false);
+    overlay();
+    return;
+  }
+  if (outside) return;
   if (tool === 0) {
     saveState();
     drag = { ...d, ...extract(), type: "move" };
@@ -1028,7 +1072,7 @@ over.onpointerdown = (e) => {
   paint(drag, x, y);
   draw();
 };
-over.onpointermove = (e) => {
+stage.onpointermove = (e) => {
   let [x, y] = point(e),
     d = drag;
   $("#coords").textContent = Math.floor(x) + ", " + Math.floor(y) + " px";
@@ -1041,7 +1085,7 @@ over.onpointermove = (e) => {
           ? "alias"
           : action === "scale"
             ? "nwse-resize"
-            : tool === 0 || action
+            : (tool === 0 && x >= 0 && x < W && y >= 0 && y < H) || action
               ? "move"
               : tool === 12
                 ? "zoom-in"
@@ -1055,6 +1099,11 @@ over.onpointermove = (e) => {
     X = d.left + e.clientX - d.cx;
     Y = d.top + e.clientY - d.cy;
     position();
+    return;
+  }
+  if (d.type === "rectangle") {
+    updateRectangle(d, x, y, e.shiftKey);
+    overlay();
     return;
   }
   if (d.type === "select") {
@@ -1071,25 +1120,13 @@ over.onpointermove = (e) => {
       if (e.shiftKey) {
         const left = w < 0 || (w === 0 && u === W);
         const up = h < 0 || (h === 0 && v === H);
-        let s = Math.max(Math.abs(w), Math.abs(h));
-        if (tool === 1) s = Math.min(s, left ? u : W - u, up ? v : H - v);
+        const s = Math.max(Math.abs(w), Math.abs(h));
         w = left ? -s : s;
         h = up ? -s : s;
       }
-      if (tool === 1) g.fillRect(u, v, w, h);
-      else {
-        g.beginPath();
-        g.ellipse(
-          u + w / 2,
-          v + h / 2,
-          Math.abs(w / 2),
-          Math.abs(h / 2),
-          0,
-          0,
-          Math.PI * 2,
-        );
-        g.fill();
-      }
+      g.beginPath();
+      g.ellipse(u + w / 2, v + h / 2, Math.abs(w / 2), Math.abs(h / 2), 0, 0, Math.PI * 2);
+      g.fill();
     }
     sel = bounds(m);
     overlay();
@@ -1119,7 +1156,15 @@ over.onpointermove = (e) => {
   }
   draw();
 };
-over.onlostpointercapture = (e) => {
+stage.onpointerup = (e) => {
+  if (drag?.type !== "rectangle" || drag.id !== e.pointerId) return;
+  updateRectangle(drag, ...point(e), e.shiftKey);
+  const area = drag.area;
+  drag = null;
+  if (area) sel = { ...area, mask: maskRect(area.x, area.y, area.w, area.h) };
+  overlay();
+};
+stage.onlostpointercapture = (e) => {
   if (drag?.id === e.pointerId) {
     drag = null;
     refresh();
