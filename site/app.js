@@ -223,12 +223,17 @@ function overlay() {
     ? "選択  " + area.w + " × " + area.h + " px"
     : "";
   if (preview) {
-    if (area) {
-      g.fillStyle = "rgba(255,121,87,.22)";
-      g.fillRect(X + area.x * zoom, Y + area.y * zoom, area.w * zoom, area.h * zoom);
-    }
-    const { x, y, w, h } = preview.frame;
-    outlineBox(g, X + x * zoom, Y + y * zoom, w * zoom, h * zoom);
+    if (!area) return;
+    const x = X + area.x * zoom, y = Y + area.y * zoom;
+    const width = area.w * zoom, height = area.h * zoom;
+    g.save();
+    g.beginPath();
+    g.rect(X, Y, W * zoom, H * zoom);
+    g.clip();
+    g.fillStyle = "rgba(255,121,87,.22)";
+    g.fillRect(x, y, width, height);
+    outlineBox(g, x, y, width, height);
+    g.restore();
     return;
   }
   if (sel) {
@@ -973,8 +978,7 @@ function paint(d, x, y) {
   target.restore();
 }
 over.oncontextmenu = (e) => e.preventDefault();
-// Keep the drag frame in workspace coordinates. Only the selected pixels
-// are clipped to the document, and the mask is created once on release.
+// Use the same clipped rectangle for the preview and the final selection.
 function updateRectangle(d, x, y, square) {
   let a = Math.round(d.x), b = Math.round(d.y);
   let w = Math.round(x) - a, h = Math.round(y) - b;
@@ -990,7 +994,6 @@ function updateRectangle(d, x, y, square) {
     w = left ? -side : side;
     h = up ? -side : side;
   }
-  d.frame = { x: a, y: b, w, h };
   const x0 = Math.max(0, Math.min(a, a + w));
   const y0 = Math.max(0, Math.min(b, b + h));
   const x1 = Math.min(W, Math.max(a, a + w));
