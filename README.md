@@ -2,7 +2,7 @@
 
 AIに雑に作らせた自分用のWeb画像編集アプリ
 
-使い慣れてるPaint.NETの操作感でOS問わずインストールなしで画像編集したかった
+使い慣れてるPaint.NETの操作感でOS問わずインストールなしで画像編集したくて作った
 
 [Paintを開く](https://kot149.github.io/paint/)
 
