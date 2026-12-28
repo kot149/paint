@@ -925,7 +925,7 @@ function pasteImage(im) {
   const w = Math.max(W, im.width), h = Math.max(H, im.height);
   const overflow = w > W || h > H;
   function apply(newLayer) {
-    const grow = overflow && form.elements.grow.checked;
+    const grow = overflow && form.elements.grow.value === "expand";
     if (grow && !valid(w, h)) return false;
     change(() => {
       if (grow) resize(w, h, 0, 0);
@@ -947,7 +947,11 @@ function pasteImage(im) {
     "貼り付け先を選択",
     '<div id="pasteTarget"></div>' +
       (overflow
-        ? `<label>キャンバスを${w}×${h}pxに拡張<input name="grow" type="checkbox" checked></label>
+        ? `<div>キャンバスを${w}×${h}pxに拡張しますか？</div>
+           <div id="pasteSize" role="radiogroup" aria-label="キャンバスの拡張">
+             <label><input type="radio" name="grow" value="clip">拡張しない</label>
+             <label><input type="radio" name="grow" value="expand" checked>拡張する</label>
+           </div>
            <small>拡張しない場合は、はみ出した部分が切り取られます。</small>`
         : ""),
     () => apply(true),
@@ -960,7 +964,15 @@ function pasteImage(im) {
     if (apply(false) !== false) dialog.close();
   }, "現在のレイヤー");
   $("form .row").insertBefore(existing, $("form .primary"));
-  $("form .primary").focus();
+  if (overflow) {
+    $("#pasteSize input:checked").focus();
+    $("#pasteSize").onkeydown = (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        form.requestSubmit();
+      }
+    };
+  } else $("form .primary").focus();
 }
 async function readClip() {
   try {

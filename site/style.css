@@ -510,3 +510,26 @@ form .row {
 #pasteTarget ~ .row button {
   padding-inline: 7px;
 }
+
+#pasteSize {
+  display: flex;
+  gap: 8px;
+}
+#pasteSize label {
+  flex: 1;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 0;
+  border: 1px solid #55565a;
+  border-radius: 6px;
+  cursor: pointer;
+}
+#pasteSize input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+#pasteSize label:has(:checked) {
+  border-color: var(--accent);
+  background: #513b39;
+}
