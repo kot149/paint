@@ -325,7 +325,15 @@ input::-webkit-slider-thumb {
 }
 #layers .active {
   color: white;
-  box-shadow: inset 3px 0 var(--accent);
+  position: relative;
+}
+#layers .active::before {
+  content: "";
+  position: absolute;
+  inset: 7px auto 7px 0;
+  width: 3px;
+  background: var(--accent);
+  pointer-events: none;
 }
 .thumb {
   width: 54px;
