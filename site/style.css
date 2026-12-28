@@ -301,6 +301,25 @@ input::-webkit-slider-thumb {
   cursor: pointer;
   height: 57px;
 }
+#layers .row[draggable="true"] {
+  cursor: grab;
+  position: relative;
+}
+#layers .dragging {
+  opacity: .5;
+}
+#layers [data-drop]::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+#layers [data-drop="below"]::after {
+  top: auto;
+  bottom: 0;
+}
 #layers .row:hover {
   background: #ffffff09;
 }

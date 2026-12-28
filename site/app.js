@@ -257,12 +257,68 @@ function overlay() {
     g.fillText("↻", x + 15, y + 4);
   }
 }
+const layerList = $("#layers");
+let draggedLayer = null;
+
+function clearDropLine() {
+  layerList.querySelector("[data-drop]")?.removeAttribute("data-drop");
+}
+function endLayerDrag() {
+  clearDropLine();
+  layerList.querySelector(".dragging")?.classList.remove("dragging");
+  draggedLayer = null;
+}
+// Rows run top to bottom, while the compositing array runs bottom to top.
+function layerDestination(y) {
+  clearDropLine();
+  const from = layers.indexOf(draggedLayer);
+  const rows = Array.from(layerList.children);
+  const gap = rows.findIndex((row, i) => {
+    const rect = row.getBoundingClientRect();
+    const middle = rect.top + rect.height / 2;
+    return y < middle + (i < rows.length - 1 - from ? 1 : 0);
+  });
+  const boundary = gap < 0 ? 0 : rows.length - gap;
+  const to = boundary > from ? boundary - 1 : boundary;
+  if (to !== from) {
+    if (gap < 0) rows.at(-1).dataset.drop = "below";
+    else rows[gap].dataset.drop = "above";
+  }
+  return to;
+}
+layerList.ondragover = (e) => {
+  if (!draggedLayer) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "move";
+  layerDestination(e.clientY);
+};
+layerList.ondragleave = (e) => {
+  if (!layerList.contains(e.relatedTarget)) clearDropLine();
+};
+layerList.ondrop = (e) => {
+  if (!draggedLayer) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const from = layers.indexOf(draggedLayer);
+  const to = layerDestination(e.clientY);
+  endLayerDrag();
+  moveLayer(from, to);
+};
 function panel() {
-  let p = $("#layers");
+  endLayerDrag();
+  const p = layerList;
   p.replaceChildren();
   layers.forEach((l, i) => {
     let row = el("div");
     row.className = "row " + (idx === i ? "active" : "");
+    row.draggable = layers.length > 1;
+    row.ondragstart = (e) => {
+      draggedLayer = l;
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("application/x-paint-layer", String(i));
+      row.classList.add("dragging");
+    };
+    row.ondragend = endLayerDrag;
     row.onclick = () => {
       idx = i;
       panel();
@@ -304,12 +360,16 @@ $("#opacity").onchange = () => {
 function add() {
   change(() => layer("レイヤー " + (layers.length + 1)));
 }
+function moveLayer(from, to) {
+  if (from === to || !layers[from] || !layers[to]) return;
+  change(() => {
+    const [moved] = layers.splice(from, 1);
+    layers.splice(to, 0, moved);
+    idx = to;
+  });
+}
 function swap(d) {
-  if (layers[idx + d])
-    change(() => {
-      layers.splice(idx + d, 0, ...layers.splice(idx, 1));
-      idx += d;
-    });
+  moveLayer(idx, idx + d);
 }
 function merge() {
   if (idx)
