@@ -1,0 +1,1332 @@
+const $ = (s) => document.querySelector(s),
+  el = (t) => document.createElement(t),
+  stage = $("#stage"),
+  art = $("#art"),
+  over = $("#overlay"),
+  paper = $("#paper"),
+  dialog = $("dialog"),
+  form = $("form");
+const icon = (name, size = 18) =>
+  '<svg width="' +
+  size +
+  '" height="' +
+  size +
+  '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+  icons[name] +
+  "</svg>";
+function button(parent, name, label, fn, caption = "", cls = "") {
+  let b = el("button");
+  b.type = "button";
+  b.title = label;
+  b.setAttribute("aria-label", label);
+  b.className = cls;
+  b.innerHTML =
+    (name ? icon(name, parent.id === "tools" ? 20 : 17) : "") + caption;
+  b.onclick = () => {
+    b.blur();
+    fn(b);
+  };
+  parent.append(b);
+  return b;
+}
+function divider(p) {
+  p.append(el("b"));
+}
+let timer;
+function toast(t) {
+  $("#toast").textContent = t;
+  clearTimeout(timer);
+  timer = setTimeout(() => ($("#toast").textContent = ""), 2500);
+}
+function modal(title, html, fn, ok = "適用") {
+  form.innerHTML =
+    "<h2>" +
+    title +
+    "</h2>" +
+    html +
+    '<div class="row"><button type="button">キャンセル</button><button class="primary">' +
+    ok +
+    "</button></div>";
+  $("form button").onclick = () => dialog.close();
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (fn(Object.fromEntries(new FormData(form))) !== false) dialog.close();
+  };
+  dialog.showModal();
+}
+let W = 1200,
+  H = 800,
+  layers = [],
+  idx = -1,
+  sel = null,
+  zoom = 1,
+  X = 0,
+  Y = 0,
+  tool = 5,
+  color = "#ff765a",
+  size = 24,
+  alpha = 100,
+  tolerance = 35,
+  filename = "夕暮れの湖",
+  historyBack = [],
+  future = [],
+  drag = null,
+  space = false,
+  grid = true;
+const ctx = (c) => c.getContext("2d", { willReadFrequently: true }),
+  current = () => layers[idx],
+  active = () => current().c;
+function canvas(w = W, h = H) {
+  let c = el("canvas");
+  c.width = w;
+  c.height = h;
+  return c;
+}
+function clone(c) {
+  let n = canvas(c.width, c.height);
+  ctx(n).drawImage(c, 0, 0);
+  return n;
+}
+function layer(name, c = canvas()) {
+  let l = { name, c, opacity: 100, visible: true };
+  layers.splice(++idx, 0, l);
+  return l;
+}
+function composite(c, ls = layers) {
+  let g = ctx(c);
+  g.clearRect(0, 0, W, H);
+  for (let l of ls)
+    if (l.visible) {
+      g.globalAlpha = l.opacity / 100;
+      g.drawImage(l.c, 0, 0);
+    }
+  g.globalAlpha = 1;
+  return c;
+}
+function snapshot() {
+  return {
+    W,
+    H,
+    idx,
+    filename,
+    sel,
+    layers: layers.map((l) => ({ ...l, c: clone(l.c) })),
+  };
+}
+function saveState() {
+  historyBack.push(snapshot());
+  future = [];
+  while (
+    historyBack.length > 1 &&
+    (historyBack.length > 30 ||
+      historyBack.reduce((n, s) => n + s.W * s.H * (s.layers.length + 1), 0) >
+        48e6)
+  )
+    historyBack.shift();
+}
+function undo(redo = false) {
+  let a = redo ? future : historyBack;
+  if (!a.length) return;
+  (redo ? historyBack : future).push(snapshot());
+  let s = a.pop(),
+    fitNeeded = s.W !== W || s.H !== H;
+  ({ W, H, idx, filename, sel, layers } = s);
+  if (fitNeeded) fit();
+  refresh();
+}
+function change(fn) {
+  saveState();
+  fn();
+  refresh();
+}
+function refresh() {
+  draw();
+  panel();
+  $("#title").innerHTML = icon("image", 16);
+  $("#title").append(filename + ".png");
+  $("#undo").disabled = !historyBack.length;
+  $("#redo").disabled = !future.length;
+}
+function fit() {
+  zoom = Math.min(
+    1,
+    (stage.clientWidth - 90) / W,
+    (stage.clientHeight - 90) / H,
+  );
+  zoom = Math.max(0.001, zoom);
+  X = Math.round((stage.clientWidth - W * zoom) / 2);
+  Y = Math.round((stage.clientHeight - H * zoom) / 2);
+  position();
+}
+function magnify(z, x = stage.clientWidth / 2, y = stage.clientHeight / 2) {
+  z = Math.min(64, Math.max(0.001, z));
+  X = x - ((x - X) * z) / zoom;
+  Y = y - ((y - Y) * z) / zoom;
+  zoom = z;
+  position();
+}
+function position() {
+  Object.assign(paper.style, {
+    left: X + "px",
+    top: Y + "px",
+    width: W * zoom + "px",
+    height: H * zoom + "px",
+  });
+  art.style.imageRendering = zoom >= 1 ? "pixelated" : "auto";
+  $("#percent").textContent = Math.round(zoom * 1000) / 10 + "%";
+  $("#scale").value = Math.log2(zoom);
+  overlay();
+}
+function draw() {
+  if (art.width !== W || art.height !== H) {
+    art.width = W;
+    art.height = H;
+  }
+  composite(art);
+  $("#dims").textContent = W + " × " + H + " px";
+  position();
+}
+function handles() {
+  return [X + (sel.x + sel.w) * zoom, Y + (sel.y + sel.h) * zoom];
+}
+function overlay() {
+  let g = ctx(over),
+    w = over.width,
+    h = over.height;
+  g.clearRect(0, 0, w, h);
+  if (grid && zoom >= 8) {
+    g.fillStyle = "#7777";
+    for (
+      let i = Math.max(0, Math.ceil(-X / zoom));
+      i <= W && X + i * zoom < w;
+      i++
+    )
+      g.fillRect(Math.round(X + i * zoom), Y, 1, H * zoom);
+    for (
+      let j = Math.max(0, Math.ceil(-Y / zoom));
+      j <= H && Y + j * zoom < h;
+      j++
+    )
+      g.fillRect(X, Math.round(Y + j * zoom), W * zoom, 1);
+  }
+  $("#selection").textContent = sel
+    ? "選択  " + sel.w + " × " + sel.h + " px"
+    : "";
+  if (sel) {
+    let [x, y] = handles(),
+      a = X + sel.x * zoom,
+      b = Y + sel.y * zoom;
+    g.save();
+    g.globalAlpha = 0.22;
+    g.imageSmoothingEnabled = false;
+    g.drawImage(sel.mask, X, Y, W * zoom, H * zoom);
+    g.restore();
+    g.strokeStyle = "#111";
+    g.strokeRect(a, b, x - a, y - b);
+    g.setLineDash([5, 4]);
+    g.strokeStyle = "white";
+    g.strokeRect(a, b, x - a, y - b);
+    g.setLineDash([]);
+    g.fillStyle = "#ff7859";
+    g.fillRect(x - 5, y - 5, 10, 10);
+    g.strokeRect(x - 5, y - 5, 10, 10);
+    g.beginPath();
+    g.arc(x + 20, y, 7, 0, 7);
+    g.fill();
+    g.stroke();
+    g.fillStyle = "#222";
+    g.fillText("↻", x + 15, y + 4);
+  }
+}
+function panel() {
+  let p = $("#layers");
+  p.replaceChildren();
+  layers.forEach((l, i) => {
+    let row = el("div");
+    row.className = "row " + (idx === i ? "active" : "");
+    row.onclick = () => {
+      idx = i;
+      panel();
+    };
+    button(row, l.visible ? "eye" : "eye-off", "表示切替", () =>
+      change(() => (l.visible = !l.visible)),
+    ).addEventListener("click", (e) => e.stopPropagation());
+    let t = canvas(108, 76),
+      r = Math.min(108 / W, 76 / H);
+    ctx(t).drawImage(l.c, (108 - W * r) / 2, (76 - H * r) / 2, W * r, H * r);
+    t.className = "thumb";
+    let name = el("span");
+    name.textContent = l.name;
+    row.append(t, name);
+    row.ondblclick = () => {
+      let n = prompt("レイヤー名", l.name);
+      if (n) change(() => (l.name = n));
+    };
+    p.prepend(row);
+  });
+  $("#opacity").value = current().opacity;
+  $(".opacity output").textContent = current().opacity + "%";
+  $("#up").disabled = idx === layers.length - 1;
+  $("#down").disabled = $("#merge").disabled = !idx;
+  $("#remove").disabled = layers.length === 1;
+}
+let sliding = false;
+$("#opacity").oninput = (e) => {
+  if (!sliding) saveState();
+  sliding = true;
+  current().opacity = +e.target.value;
+  $(".opacity output").textContent = e.target.value + "%";
+  draw();
+};
+$("#opacity").onchange = () => {
+  sliding = false;
+  refresh();
+};
+function add() {
+  change(() => layer("レイヤー " + (layers.length + 1)));
+}
+function swap(d) {
+  if (layers[idx + d])
+    change(() => {
+      layers.splice(idx + d, 0, ...layers.splice(idx, 1));
+      idx += d;
+    });
+}
+function merge() {
+  if (idx)
+    change(() => {
+      let bottom = layers[idx - 1];
+      layers.splice(idx - 1, 2, {
+        name: bottom.name,
+        c: composite(canvas(), [bottom, current()]),
+        visible: true,
+        opacity: 100,
+      });
+      idx--;
+    });
+}
+function removeLayer() {
+  if (layers.length > 1)
+    change(() => {
+      layers.splice(idx, 1);
+      idx = Math.max(0, idx - 1);
+    });
+}
+function duplicate() {
+  change(() => {
+    let l = current();
+    Object.assign(layer(l.name + " のコピー", clone(l.c)), {
+      opacity: l.opacity,
+      visible: l.visible,
+    });
+  });
+}
+const toolList = [
+  ["mouse-pointer-2", "移動", "M"],
+  ["square-dashed", "矩形選択", "S"],
+  ["lasso", "投げ縄選択", "SS"],
+  ["circle-dashed", "楕円選択", "SSS"],
+  ["wand-sparkles", "自動選択", "SSSS"],
+  ["brush", "ブラシ", "B"],
+  ["pencil", "鉛筆", "P"],
+  ["eraser", "消しゴム", "E"],
+  ["pipette", "カラーピッカー", "K"],
+  ["paint-bucket", "塗りつぶし", "F"],
+  ["crop", "クロップ", "Ctrl+Shift+X"],
+  ["hand", "手のひら", "H"],
+  ["zoom-in", "ズーム", "Z"],
+];
+function choose(t) {
+  if (t === 10) return crop();
+  tool = t;
+  let p = $("#options"),
+    [ic, name] = toolList[t];
+  document
+    .querySelectorAll("#tools button")
+    .forEach((b, i) => b.classList.toggle("active", t === i));
+  p.innerHTML = "<span>" + icon(ic) + name + "</span><b></b>";
+  if ([5, 6, 7].includes(t)) {
+    p.insertAdjacentHTML(
+      "beforeend",
+      'サイズ <input aria-label="サイズ" id="sz" type="range" min="1" max="300"><input id="num" type="number" min="1" max="300"> px <b></b> 不透明度 <input aria-label="不透明度" id="al" type="range"><output></output>',
+    );
+    $("#sz").value = $("#num").value = t === 6 ? 1 : size;
+    $("#sz").disabled = $("#num").disabled = t === 6;
+    $("#sz").oninput = (e) => ($("#num").value = size = +e.target.value);
+    $("#num").onchange = (e) =>
+      (e.target.value =
+        $("#sz").value =
+        size =
+          Math.max(1, Math.min(300, +e.target.value)));
+    $("#al").value = alpha;
+    $("#al").oninput = (e) => {
+      $("#options output").value = (alpha = +e.target.value) + "%";
+    };
+    $("#al").oninput({ target: $("#al") });
+  } else if (t === 4 || t === 9) {
+    p.insertAdjacentHTML(
+      "beforeend",
+      '許容値 <input aria-label="許容値" type="range" max="255" value="' +
+        tolerance +
+        '"><output>' +
+        tolerance +
+        "</output>",
+    );
+    $("#options input").oninput = (e) =>
+      ($("#options output").value = tolerance = +e.target.value);
+  } else
+    p.append(
+      [
+        "ドラッグで移動 ・ 右下の四角で拡縮、丸で回転",
+        "Shift で正方形",
+        "ドラッグで囲んで選択",
+        "Shift で真円",
+        "",
+        "",
+        "",
+        "",
+        "表示色を取得",
+        "",
+        "",
+        "ドラッグで表示位置を移動",
+        "クリックで拡大 ・ 右クリックで縮小",
+      ][t],
+    );
+  p.insertAdjacentHTML("beforeend", '<span class="grow"></span>');
+  button(p, "scan", "アウトライン", outline, "アウトライン");
+  button(p, "align-center", "中央寄せ", center, "中央寄せ");
+}
+let hue = 12,
+  sat = 0.65,
+  val = 1;
+function setColor(hex) {
+  if (hex) {
+    let [r, g, b] = hex
+        .slice(1)
+        .match(/../g)
+        .map((v) => parseInt(v, 16) / 255),
+      d = Math.max(r, g, b) - Math.min(r, g, b);
+    val = Math.max(r, g, b);
+    sat = val ? d / val : 0;
+    if (d)
+      hue =
+        ((val === r
+          ? (g - b) / d
+          : val === g
+            ? 2 + (b - r) / d
+            : 4 + (r - g) / d) *
+          60 +
+          360) %
+        360;
+  }
+  color =
+    "#" +
+    [5, 3, 1]
+      .map((n) => {
+        let k = (n + hue / 60) % 6;
+        return Math.round(
+          255 * val * (1 - sat * Math.max(0, Math.min(k, 4 - k, 1))),
+        )
+          .toString(16)
+          .padStart(2, "0");
+      })
+      .join("");
+  $("#hex").value = color.slice(1).toUpperCase();
+  $("#chip").style.background = color;
+  $("#sv").style.backgroundColor = "hsl(" + hue + " 100% 50%)";
+  $("#hue i").style.left = hue / 3.6 + "%";
+  $("#sv i").style.left = sat * 100 + "%";
+  $("#sv i").style.top = (1 - val) * 100 + "%";
+}
+for (let p of [$("#sv"), $("#hue")])
+  p.onpointerdown = (e) => {
+    p.setPointerCapture(e.pointerId);
+    p.onpointermove = (e) => {
+      if (!e.buttons) return;
+      let b = p.getBoundingClientRect(),
+        unit = (n) => Math.min(1, Math.max(0, n)),
+        x = unit((e.clientX - b.x) / b.width);
+      if (p.id === "sv") {
+        sat = x;
+        val = unit(1 - (e.clientY - b.y) / b.height);
+      } else hue = x * 360;
+      setColor();
+    };
+    p.onpointermove(e);
+  };
+$("#hex").onchange = (e) =>
+  setColor(
+    /^[a-f0-9]{6}$/i.test(e.target.value) ? "#" + e.target.value : color,
+  );
+$("#chip").onclick = () => {
+  let i = el("input");
+  i.type = "color";
+  i.value = color;
+  i.oninput = () => setColor(i.value);
+  i.click();
+};
+for (let h of "ffffff c0c2cb 71747e 34353d 101019 ff645e ff9754 ffd25c fff3ad 71ce83 44c9b0 58c7ed 578aff 7362ed af78ed e778c3 f893a5 a16b56".split(
+  " ",
+))
+  button($("#palette"), null, "#" + h, () =>
+    setColor("#" + h),
+  ).style.background = "#" + h;
+// A selection is an alpha mask in document coordinates.
+function bounds(c) {
+  let d = ctx(c).getImageData(0, 0, W, H).data,
+    x = W,
+    y = H,
+    r = -1,
+    b = -1;
+  for (let i = 0; i < W * H; i++)
+    if (d[i * 4 + 3]) {
+      let a = i % W,
+        j = Math.floor(i / W);
+      x = Math.min(a, x);
+      y = Math.min(j, y);
+      r = Math.max(r, a);
+      b = j;
+    }
+  return r < 0 ? null : { x, y, w: r - x + 1, h: b - y + 1, mask: c };
+}
+function maskCanvas() {
+  let c = canvas();
+  ctx(c).fillStyle = "#ff7957";
+  return c;
+}
+function all() {
+  let c = maskCanvas();
+  ctx(c).fillRect(0, 0, W, H);
+  sel = { mask: c, x: 0, y: 0, w: W, h: H };
+  overlay();
+}
+function combine(c, m, mode) {
+  let g = ctx(c);
+  g.save();
+  g.globalCompositeOperation = mode;
+  g.drawImage(m, 0, 0);
+  g.restore();
+  return c;
+}
+function selected(c = active()) {
+  return sel ? combine(clone(c), sel.mask, "destination-in") : clone(c);
+}
+function erase(fill = false) {
+  change(() => {
+    let g = ctx(active());
+    if (sel) combine(active(), sel.mask, "destination-out");
+    else g.clearRect(0, 0, W, H);
+    if (fill) {
+      let c = canvas();
+      ctx(c).fillStyle = color;
+      ctx(c).fillRect(0, 0, W, H);
+      g.drawImage(selected(c), 0, 0);
+    }
+  });
+}
+function flood(x, y) {
+  let c = canvas(),
+    g = ctx(c),
+    img = g.createImageData(W, H),
+    out = new Uint32Array(img.data.buffer),
+    d = ctx(active()).getImageData(0, 0, W, H).data,
+    start = y * W + x,
+    k = start * 4,
+    q = new Int32Array(W * H),
+    n = 0;
+  function visit(i) {
+    if (out[i]) return;
+    for (let j = 0; j < 4; j++)
+      if (Math.abs(d[i * 4 + j] - d[k + j]) > tolerance) return;
+    out[i] = 0xff5779ff;
+    q[n++] = i;
+  }
+  visit(start);
+  while (n) {
+    let i = q[--n];
+    if (i % W) visit(i - 1);
+    if (i % W !== W - 1) visit(i + 1);
+    if (i >= W) visit(i - W);
+    if (i < W * (H - 1)) visit(i + W);
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+function extract() {
+  let part = selected(),
+    base = sel
+      ? combine(clone(active()), sel.mask, "destination-out")
+      : canvas();
+  return { part, base, selection: sel };
+}
+function transform(d, matrix) {
+  let out = clone(d.base),
+    g = ctx(out);
+  g.setTransform(matrix);
+  g.imageSmoothingEnabled = zoom < 8;
+  g.drawImage(d.part, 0, 0);
+  g.resetTransform();
+  current().c = out;
+  if (d.selection) {
+    let m = canvas();
+    ctx(m).imageSmoothingEnabled = false;
+    ctx(m).setTransform(matrix);
+    ctx(m).drawImage(d.selection.mask, 0, 0);
+    sel = bounds(m);
+  }
+}
+function center() {
+  let d = extract(),
+    b = bounds(d.part);
+  if (!b) return toast("対象のピクセルがありません");
+  change(() =>
+    transform(
+      d,
+      new DOMMatrix().translate(
+        Math.round((W - b.w) / 2) - b.x,
+        Math.round((H - b.h) / 2) - b.y,
+      ),
+    ),
+  );
+}
+function outline() {
+  modal(
+    "アウトライン",
+    '<label>太さ（px）<input name="radius" type="number" min="1" max="100" value="4" required></label><label>色<input type="color" name="stroke" value="' +
+      color +
+      '"></label>',
+    ({ radius, stroke }) => {
+      let part = selected();
+      if (!bounds(part)) return toast("対象のピクセルがありません");
+      change(() => {
+        let out = canvas(),
+          g = ctx(out);
+        g.fillStyle = stroke;
+        g.fillRect(0, 0, W, H);
+        combine(out, part, "destination-in");
+        // Build horizontal spans incrementally, then stack them into a disk.
+        let r = +radius,
+          result = canvas(),
+          span = clone(out),
+          last = 0;
+        for (let y = r; y >= 0; y--) {
+          let width = Math.round(Math.sqrt(r * r - y * y));
+          for (let x = last + 1; x <= width; x++) {
+            ctx(span).drawImage(out, x, 0);
+            ctx(span).drawImage(out, -x, 0);
+          }
+          last = width;
+          ctx(result).drawImage(span, 0, y);
+          if (y) ctx(result).drawImage(span, 0, -y);
+        }
+        combine(active(), result, "destination-over");
+      });
+    },
+  );
+}
+function resize(w, h, x, y, algorithm) {
+  for (let l of layers) {
+    let c = canvas(w, h),
+      g = ctx(c);
+    if (algorithm) {
+      g.imageSmoothingEnabled = algorithm !== "pixelated";
+      g.imageSmoothingQuality = algorithm === "high" ? "high" : "low";
+      g.drawImage(l.c, 0, 0, w, h);
+    } else g.drawImage(l.c, x, y);
+    l.c = c;
+  }
+  W = w;
+  H = h;
+  sel = null;
+  fit();
+}
+function crop() {
+  if (!sel) return toast("クロップする範囲を選択してください");
+  change(() => {
+    for (let l of layers) combine(l.c, sel.mask, "destination-in");
+    resize(sel.w, sel.h, -sel.x, -sel.y);
+  });
+}
+function valid(w, h) {
+  if (w > 0 && h > 0 && w <= 16384 && h <= 16384 && w * h <= 24000000)
+    return true;
+  alert("各辺は 1〜16384 px、合計は 2400 万画素以内にしてください");
+  return false;
+}
+function dimensions(mode) {
+  let scale = mode === 1,
+    create = mode === 0;
+  let anchors = [
+    "左上",
+    "上",
+    "右上",
+    "左",
+    "中央",
+    "右",
+    "左下",
+    "下",
+    "右下",
+  ];
+  modal(
+    ["新規作成", "画像のリサイズ", "キャンバスサイズ"][mode],
+    (scale
+      ? '<label>単位<select name="unit"><option>px</option><option>%</option></select></label>'
+      : "") +
+      '<label>幅<input type="number" name="w" value="' +
+      W +
+      '" min="1" required></label><label>高さ<input type="number" name="h" value="' +
+      H +
+      '" min="1" required></label>' +
+      (scale
+        ? '<label>縦横比を固定<input name="lock" type="checkbox" checked></label><label>補間方法<select name="algo"><option value="high">高品質（ブラウザー標準）</option><option value="low">線形補間</option><option value="pixelated">最近傍法</option></select></label>'
+        : create
+          ? '<label>背景<select name="bg"><option>透明</option><option>白</option></select></label>'
+          : '<label>アンカー<select name="anchor">' +
+            anchors
+              .map(
+                (n, i) =>
+                  '<option value="' +
+                  i +
+                  '" ' +
+                  (i === 4 ? "selected" : "") +
+                  ">" +
+                  n +
+                  "</option>",
+              )
+              .join("") +
+            "</select></label>"),
+    (v) => {
+      let pct = v.unit === "%",
+        w = Math.round(v.w * (pct ? W / 100 : 1)),
+        h = Math.round(v.h * (pct ? H / 100 : 1));
+      if (!valid(w, h)) return false;
+      change(() => {
+        if (create) {
+          layers = [];
+          idx = -1;
+          filename = "無題";
+          resize(w, h);
+          layer("背景");
+          if (v.bg === "白") {
+            ctx(active()).fillStyle = "white";
+            ctx(active()).fillRect(0, 0, w, h);
+          }
+          choose(5);
+        } else {
+          let a = +v.anchor || 0;
+          resize(
+            w,
+            h,
+            Math.round(((w - W) * (a % 3)) / 2),
+            Math.round(((h - H) * Math.floor(a / 3)) / 2),
+            v.algo,
+          );
+        }
+      });
+    },
+  );
+  if (!scale) return;
+  let { unit, w, h, lock } = form.elements;
+  unit.onchange = () => {
+    let pct = unit.value === "%";
+    w.value = pct ? 100 : W;
+    h.value = pct ? 100 : H;
+    w.step = h.step = pct ? 0.01 : 1;
+    w.min = h.min = pct ? 0.01 : 1;
+  };
+  function linked(a, b, f) {
+    if (!lock.checked || !a.value) return;
+    b.value =
+      unit.value === "%" ? a.value : Math.max(1, Math.round(a.value * f));
+  }
+  w.oninput = lock.onchange = () => linked(w, h, H / W);
+  h.oninput = () => linked(h, w, W / H);
+}
+function download(blob, suffix) {
+  let a = el("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename + suffix;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+function save() {
+  art.toBlob((b) => download(b, ".png"));
+}
+function project() {
+  download(
+    new Blob([
+      JSON.stringify({
+        W,
+        H,
+        idx,
+        layers: layers.map((l) => ({ ...l, c: l.c.toDataURL() })),
+      }),
+    ]),
+    ".paintproj",
+  );
+}
+async function openFile(file, paste = false) {
+  if (!file) return;
+  try {
+    let name = file.name.replace(/\.[^.]*$/, "");
+    if (!paste && file.name.endsWith(".paintproj")) {
+      let s = JSON.parse(await file.text());
+      if (
+        !Number.isInteger(s.W) ||
+        !Number.isInteger(s.H) ||
+        !valid(s.W, s.H) ||
+        !Number.isInteger(s.idx) ||
+        !s.layers[s.idx]
+      )
+        throw Error();
+      for (let l of s.layers) {
+        if (!l.c.startsWith("data:image/png;base64,")) throw Error();
+        let im = new Image();
+        im.src = l.c;
+        await im.decode();
+        l.c = canvas(s.W, s.H);
+        ctx(l.c).drawImage(im, 0, 0);
+      }
+      change(() => {
+        layers = s.layers;
+        idx = s.idx;
+        W = s.W;
+        H = s.H;
+        sel = null;
+        filename = name;
+        fit();
+      });
+      return;
+    }
+    let im = await createImageBitmap(file);
+    if (paste) return pasteImage(im);
+    if (!valid(im.width, im.height)) return;
+    change(() => {
+      layers = [];
+      idx = -1;
+      resize(im.width, im.height);
+      filename = name;
+      layer("背景");
+      ctx(active()).drawImage(im, 0, 0);
+    });
+  } catch {
+    toast("画像を読み込めませんでした");
+  }
+}
+let clip;
+async function copy() {
+  let b = sel || { x: 0, y: 0, w: W, h: H };
+  clip = canvas(b.w, b.h);
+  ctx(clip).drawImage(selected(), -b.x, -b.y);
+  try {
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        "image/png": new Promise((resolve) => clip.toBlob(resolve)),
+      }),
+    ]);
+    toast("コピーしました");
+  } catch {
+    toast("アプリ内にコピーしました");
+  }
+}
+function pasteImage(im) {
+  let w = Math.max(W, im.width),
+    h = Math.max(H, im.height);
+  function apply(grow) {
+    if (grow && !valid(w, h)) return false;
+    change(() => {
+      if (grow) resize(w, h, 0, 0);
+      layer("貼り付け");
+      ctx(active()).drawImage(im, 0, 0);
+      sel = bounds(maskRect(0, 0, im.width, im.height));
+      choose(0);
+    });
+  }
+  if (w > W || h > H) {
+    modal(
+      "キャンバスを拡張しますか？",
+      "<p>" + w + " × " + h + " px に拡張すると画像全体が収まります。</p>",
+      () => apply(true),
+      "拡張する",
+    );
+    let b = button(
+      $("form .row"),
+      null,
+      "拡張しない",
+      () => {
+        dialog.close();
+        apply(false);
+      },
+      "拡張しない",
+    );
+    $("form .row").insertBefore(b, $("form .primary"));
+  } else apply(false);
+}
+async function readClip() {
+  try {
+    for (let item of await navigator.clipboard.read()) {
+      let t = item.types.find((s) => s.startsWith("image/"));
+      if (t) return pasteImage(await createImageBitmap(await item.getType(t)));
+    }
+  } catch {}
+  if (clip) pasteImage(clip);
+  else toast("画像をコピーし、Ctrl+V で貼り付けてください");
+}
+function typing() {
+  return (
+    document.activeElement.matches(
+      "input[type=text],input:not([type]),input[type=number],textarea",
+    ) || dialog.open
+  );
+}
+window.addEventListener(
+  "paste",
+  (e) => {
+    if (typing()) return;
+    e.preventDefault();
+    let f = [...e.clipboardData.files].find((f) => f.type.startsWith("image/"));
+    if (f) openFile(f, true);
+    else if (clip) pasteImage(clip);
+    else toast("画像がありません");
+  },
+  true,
+);
+$("#file").onchange = (e) => {
+  openFile(e.target.files[0]);
+  e.target.value = "";
+};
+window.ondragover = (e) => e.preventDefault();
+window.ondrop = (e) => {
+  e.preventDefault();
+  openFile(e.dataTransfer.files[0]);
+};
+function maskRect(x, y, w, h) {
+  let c = maskCanvas();
+  ctx(c).fillRect(x, y, w, h);
+  return c;
+}
+const point = (e) => {
+  let r = stage.getBoundingClientRect();
+  return [(e.clientX - r.x - X) / zoom, (e.clientY - r.y - Y) / zoom];
+};
+function hit(x, y) {
+  if (!sel || tool > 4) return;
+  let [a, b] = handles(),
+    dx = x * zoom + X - a,
+    dy = y * zoom + Y - b;
+  if (Math.abs(dy) < 10) {
+    if (Math.abs(dx) < 10) return "scale";
+    if (Math.abs(dx - 20) < 10) return "rotate";
+  }
+  if (
+    tool <= 4 &&
+    ctx(sel.mask).getImageData(Math.floor(x), Math.floor(y), 1, 1).data[3]
+  )
+    return "move";
+}
+function paint(d, x, y) {
+  let g = ctx(d.ink);
+  g.strokeStyle = g.fillStyle = color;
+  g.lineCap = g.lineJoin = "round";
+  g.lineWidth = size;
+  if (tool === 6) {
+    let n = Math.ceil(Math.max(Math.abs(x - d.px), Math.abs(y - d.py))) || 1;
+    for (let i = 0; i <= n; i++)
+      g.fillRect(
+        Math.floor(d.px + ((x - d.px) * i) / n),
+        Math.floor(d.py + ((y - d.py) * i) / n),
+        1,
+        1,
+      );
+  } else {
+    g.beginPath();
+    g.moveTo(d.px, d.py);
+    g.lineTo(x, y);
+    g.stroke();
+    g.beginPath();
+    g.arc(x, y, size / 2, 0, 7);
+    g.fill();
+  }
+  d.px = x;
+  d.py = y;
+  let target = ctx(active());
+  target.clearRect(0, 0, W, H);
+  target.drawImage(d.base, 0, 0);
+  target.save();
+  target.globalAlpha = alpha / 100;
+  if (tool === 7) target.globalCompositeOperation = "destination-out";
+  target.drawImage(sel ? selected(d.ink) : d.ink, 0, 0);
+  target.restore();
+}
+over.oncontextmenu = (e) => e.preventDefault();
+over.onpointerdown = (e) => {
+  if (drag) return;
+  document.activeElement.blur();
+  over.setPointerCapture(e.pointerId);
+  let [x, y] = point(e),
+    ix = Math.floor(x),
+    iy = Math.floor(y),
+    action = hit(x, y);
+  let d = { x, y, px: x, py: y, id: e.pointerId };
+  if (e.button === 1 || tool === 11 || space) {
+    drag = { ...d, type: "pan", left: X, top: Y, cx: e.clientX, cy: e.clientY };
+    return;
+  }
+  if (action) {
+    saveState();
+    drag = { ...d, ...extract(), type: e.button === 2 ? "rotate" : action };
+    return;
+  }
+  if (tool === 12) {
+    magnify(zoom * (e.button === 2 ? 0.8 : 1.25), x * zoom + X, y * zoom + Y);
+    return;
+  }
+  if (ix < 0 || iy < 0 || ix >= W || iy >= H) return;
+  if (tool === 0) {
+    saveState();
+    drag = { ...d, ...extract(), type: "move" };
+    return;
+  }
+  if (tool === 8) {
+    let rgba = ctx(art).getImageData(ix, iy, 1, 1).data;
+    setColor(
+      "#" +
+        Array.from(rgba.slice(0, 3), (n) =>
+          n.toString(16).padStart(2, "0"),
+        ).join(""),
+    );
+    return;
+  }
+  if (tool === 4) {
+    sel = bounds(flood(ix, iy));
+    overlay();
+    return;
+  }
+  if (tool === 9) {
+    change(() => {
+      let m = flood(ix, iy),
+        g = ctx(m);
+      g.globalCompositeOperation = "source-in";
+      g.fillStyle = color;
+      g.fillRect(0, 0, W, H);
+      ctx(active()).drawImage(selected(m), 0, 0);
+    });
+    return;
+  }
+  if (tool <= 3) {
+    sel = null;
+    overlay();
+    drag = { ...d, type: "select", points: [[x, y]] };
+    return;
+  }
+  saveState();
+  drag = { ...d, type: "paint", ink: canvas(), base: clone(active()) };
+  paint(drag, x, y);
+  draw();
+};
+over.onpointermove = (e) => {
+  let [x, y] = point(e),
+    d = drag;
+  $("#coords").textContent = Math.floor(x) + ", " + Math.floor(y) + " px";
+  if (!d) {
+    let action = hit(x, y);
+    over.style.cursor =
+      space || tool === 11
+        ? "grab"
+        : action === "rotate"
+          ? "alias"
+          : action === "scale"
+            ? "nwse-resize"
+            : tool === 0 || action
+              ? "move"
+              : tool === 12
+                ? "zoom-in"
+                : "crosshair";
+    return;
+  }
+  if (e.pointerId !== d.id) return;
+  let dx = x - d.x,
+    dy = y - d.y;
+  if (d.type === "pan") {
+    X = d.left + e.clientX - d.cx;
+    Y = d.top + e.clientY - d.cy;
+    position();
+    return;
+  }
+  if (d.type === "select") {
+    let m = maskCanvas(),
+      g = ctx(m);
+    if (tool === 2) {
+      d.points.push([x, y]);
+      g.beginPath();
+      for (let p of d.points) g.lineTo(...p);
+      g.fill();
+    } else {
+      let u = Math.round(d.x),
+        v = Math.round(d.y),
+        w = Math.round(x) - u,
+        h = Math.round(y) - v;
+      if (e.shiftKey) {
+        let s = Math.max(Math.abs(w), Math.abs(h));
+        w = w < 0 ? -s : s;
+        h = h < 0 ? -s : s;
+      }
+      if (tool === 1) g.fillRect(u, v, w, h);
+      else {
+        g.beginPath();
+        g.ellipse(
+          u + w / 2,
+          v + h / 2,
+          Math.abs(w / 2),
+          Math.abs(h / 2),
+          0,
+          0,
+          Math.PI * 2,
+        );
+        g.fill();
+      }
+    }
+    sel = bounds(m);
+    overlay();
+    return;
+  }
+  if (d.type === "paint") paint(d, x, y);
+  else {
+    let b = d.selection,
+      m = new DOMMatrix();
+    if (d.type === "move") m.translateSelf(Math.round(dx), Math.round(dy));
+    else if (d.type === "scale") {
+      let sx = Math.max(1, b.w + Math.round(dx)) / b.w,
+        sy = Math.max(1, b.h + Math.round(dy)) / b.h;
+      if (e.shiftKey) sx = sy = Math.abs(sx - 1) > Math.abs(sy - 1) ? sx : sy;
+      m.translateSelf(b.x, b.y).scaleSelf(sx, sy).translateSelf(-b.x, -b.y);
+    } else {
+      let cx = b.x + b.w / 2,
+        cy = b.y + b.h / 2,
+        a =
+          ((Math.atan2(y - cy, x - cx) - Math.atan2(d.y - cy, d.x - cx)) *
+            180) /
+          Math.PI;
+      if (e.shiftKey) a = Math.round(a / 15) * 15;
+      m.translateSelf(cx, cy).rotateSelf(a).translateSelf(-cx, -cy);
+    }
+    transform(d, m);
+  }
+  draw();
+};
+over.onlostpointercapture = (e) => {
+  if (drag?.id === e.pointerId) {
+    drag = null;
+    refresh();
+  }
+};
+stage.onwheel = (e) => {
+  e.preventDefault();
+  if (drag) return;
+  let r = stage.getBoundingClientRect(),
+    delta = e.deltaY * (e.deltaMode ? 18 : 1);
+  if (e.ctrlKey || e.metaKey)
+    magnify(
+      zoom * Math.exp(-delta * 0.002),
+      e.clientX - r.left,
+      e.clientY - r.top,
+    );
+  else {
+    X -= e.deltaX + (e.shiftKey ? delta : 0);
+    if (!e.shiftKey) Y -= delta;
+    position();
+  }
+};
+function open() {
+  $("#file").click();
+}
+function clearSelection() {
+  sel = null;
+  overlay();
+}
+function help() {
+  modal(
+    "操作ガイド",
+    '<div style="line-height:2">S を 650 ms 以内に連打して選択ツールを切り替えます。<br>Shift を押しながらドラッグすると正方形・真円になります。<br>選択内をドラッグして移動、右下の四角で拡縮、丸で回転。Shift で縦横比固定・15° 刻みの回転。<br>ホイールで移動、Ctrl＋ホイールでズーム。Space＋ドラッグで表示位置を移動。<br>レイヤー名はダブルクリックで変更できます。<br>PNG は表示結果、プロジェクトはレイヤーを保存します。</div>',
+    () => {},
+    "閉じる",
+  );
+  $("form button").remove();
+}
+const menus = {
+  ファイル: [
+    ["新規作成", () => dimensions(0)],
+    ["開く", open, "Ctrl+O"],
+    ["PNG で保存", save, "Ctrl+S"],
+    ["プロジェクトを保存", project],
+  ],
+  編集: [
+    ["元に戻す", () => undo(), "Ctrl+Z"],
+    ["やり直し", () => undo(true), "Ctrl+Y"],
+    ["コピー", copy, "Ctrl+C"],
+    ["貼り付け", readClip, "Ctrl+V"],
+    ["全選択", all, "Ctrl+A"],
+    ["選択解除", clearSelection, "Esc"],
+    ["削除", () => erase(), "Delete"],
+    ["塗りつぶし", () => erase(true), "Backspace"],
+  ],
+  画像: [
+    ["選択範囲でクロップ", crop, "Ctrl+Shift+X"],
+    ["リサイズ", () => dimensions(1), "Ctrl+R"],
+    ["キャンバスサイズ", () => dimensions(2), "Ctrl+Shift+R"],
+    ["アウトライン", outline],
+    ["中央寄せ", center],
+  ],
+  レイヤー: [
+    ["新規レイヤー", add],
+    ["複製", duplicate],
+    ["上へ移動", () => swap(1)],
+    ["下へ移動", () => swap(-1)],
+    ["下と結合", merge],
+    ["削除", removeLayer],
+  ],
+  表示: [
+    ["全体を表示", fit, "Ctrl+0"],
+    ["実際のサイズ", () => magnify(1), "Ctrl+1"],
+    [
+      "ピクセルグリッド切替",
+      () => {
+        grid = !grid;
+        overlay();
+      },
+    ],
+    ["操作ガイド", help, "?"],
+  ],
+};
+function closeMenu() {
+  $(".menu")?.remove();
+}
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest(".menu,nav")) closeMenu();
+});
+for (let [name, entries] of Object.entries(menus))
+  button(
+    $("nav"),
+    null,
+    name,
+    (b) => {
+      let same = $(".menu")?.dataset.name === name;
+      closeMenu();
+      if (same) return;
+      let p = el("div");
+      p.className = "menu";
+      p.dataset.name = name;
+      p.style.left = b.getBoundingClientRect().left + "px";
+      p.style.top = "48px";
+      for (let [label, fn, key] of entries)
+        button(
+          p,
+          null,
+          label,
+          () => {
+            closeMenu();
+            fn();
+          },
+          label + "<small>" + (key || "") + "</small>",
+        );
+      document.body.append(p);
+    },
+    name,
+  );
+let quick = $("#quick");
+button(quick, "undo-2", "元に戻す", () => undo()).id = "undo";
+button(quick, "redo-2", "やり直し", () => undo(true)).id = "redo";
+divider(quick);
+button(quick, "folder-open", "開く", open, "開く");
+button(quick, "download", "保存", save, "保存", "primary");
+toolList.forEach(([ic, n, k], i) => {
+  if ([1, 5, 10].includes(i)) divider($("#tools"));
+  button($("#tools"), ic, n + " (" + k + ")", () => choose(i));
+});
+$("#colorHead").insertAdjacentHTML("afterbegin", icon("palette", 17));
+$("#layerHead").insertAdjacentHTML("afterbegin", icon("layers", 17));
+button($("#pip"), "pipette", "カラーピッカー", () => choose(8));
+button($("#layerHead"), "plus", "新規レイヤー", add);
+for (let [id, ic, n, f] of [
+  ["new", "square-plus", "追加", add],
+  ["dup", "copy", "複製", duplicate],
+  ["up", "arrow-up", "上へ", () => swap(1)],
+  ["down", "arrow-down", "下へ", () => swap(-1)],
+  ["merge", "combine", "下と結合", merge],
+  ["remove", "trash-2", "削除", removeLayer],
+])
+  button($("#actions"), ic, n, f).id = id;
+let bar = $("footer");
+bar.innerHTML =
+  icon("scan", 15) +
+  '<span id="dims"></span><b></b>' +
+  icon("crosshair", 15) +
+  '<span id="coords">0, 0 px</span><span id="selection" class="optional"></span><span class="grow"></span>';
+button(bar, "minus", "縮小", () => magnify(zoom / 1.25));
+bar.insertAdjacentHTML(
+  "beforeend",
+  '<input id="scale" aria-label="ズーム" type="range" min="-5" max="6" step=".01">',
+);
+button(bar, "plus", "拡大", () => magnify(zoom * 1.25));
+bar.insertAdjacentHTML("beforeend", '<output id="percent"></output><b></b>');
+button(bar, "maximize", "全体を表示", fit);
+$("#scale").oninput = (e) => magnify(2 ** e.target.value);
+let lastS = -Infinity,
+  count = 0;
+window.onkeydown = (e) => {
+  if (typing() || e.isComposing) return;
+  if (e.key === "Escape" && $(".menu")) {
+    closeMenu();
+    return;
+  }
+  let k = e.key.toLowerCase(),
+    ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && k === "v") return;
+  let commands = ctrl
+    ? {
+        a: all,
+        c: copy,
+        s: save,
+        o: open,
+        z: () => undo(e.shiftKey),
+        y: () => undo(true),
+        r: () => dimensions(e.shiftKey ? 2 : 1),
+        x: e.shiftKey ? crop : null,
+        0: fit,
+        1: () => magnify(1),
+      }
+    : {
+        escape: clearSelection,
+        delete: () => erase(),
+        backspace: () => erase(true),
+        " ": () => (space = true),
+        "?": help,
+        s: () => {
+          let now = performance.now();
+          count = now - lastS < 650 ? (count % 4) + 1 : 1;
+          lastS = now;
+          choose(count);
+        },
+      };
+  let t = toolList.findIndex((a) => a[2].toLowerCase() === k),
+    fn = commands[k] || (!ctrl && t >= 0 ? () => choose(t) : null);
+  if (fn) {
+    e.preventDefault();
+    closeMenu();
+    if (!drag && !e.repeat) fn();
+  }
+};
+window.onkeyup = (e) => {
+  if (e.key === " ") space = false;
+};
+window.onblur = () => (space = false);
+new ResizeObserver(() => {
+  over.width = stage.clientWidth;
+  over.height = stage.clientHeight;
+  fit();
+}).observe(stage);
+sunset();
+choose(5);
+setColor(color);
+fit();
+refresh();
