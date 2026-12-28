@@ -67,7 +67,7 @@ let W = 1200,
   size = 24,
   alpha = 100,
   tolerance = 35,
-  filename = "夕暮れの湖",
+  filename = "無題",
   historyBack = [],
   future = [],
   drag = null,
@@ -1330,7 +1330,7 @@ new ResizeObserver(() => {
   over.height = stage.clientHeight;
   fit();
 }).observe(stage);
-sunset();
+layer("背景");
 choose(5);
 setColor(color);
 fit();

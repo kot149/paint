@@ -3,7 +3,7 @@ from pathlib import Path
 
 site = Path(__file__).parent / "site"
 html = (site / "index.html").read_text(encoding="utf-8")
-for name in ("icons.js", "scene.js", "app.js"):
+for name in ("icons.js", "app.js"):
     code = (site / name).read_text(encoding="utf-8")
     html = html.replace(f'<script src="{name}"></script>', f'<script>{code}</script>')
 css = (site / "style.css").read_text(encoding="utf-8")
