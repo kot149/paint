@@ -499,3 +499,14 @@ form .row {
     gap: 2px;
   }
 }
+
+#pasteTarget {
+  overflow-wrap: anywhere;
+}
+#pasteTarget ~ .row {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+#pasteTarget ~ .row button {
+  padding-inline: 7px;
+}

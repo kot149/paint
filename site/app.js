@@ -113,13 +113,18 @@ function snapshot() {
     layers: layers.map((l) => ({ ...l, c: clone(l.c) })),
   };
 }
-function saveState() {
+function saveState(keepPaste = false) {
   historyBack.push(snapshot());
+  // A new edit commits the pasted pixels. Moving the paste keeps its backing image.
+  if (!keepPaste && sel?.paste) {
+    const { paste, ...area } = sel;
+    sel = area;
+  }
   future = [];
   while (
     historyBack.length > 1 &&
     (historyBack.length > 30 ||
-      historyBack.reduce((n, s) => n + s.W * s.H * (s.layers.length + 1), 0) >
+      historyBack.reduce((n, s) => n + s.W * s.H * (s.layers.length + 1 + (s.sel?.paste ? 2 : 0)), 0) >
         48e6)
   )
     historyBack.shift();
@@ -320,6 +325,7 @@ function panel() {
     };
     row.ondragend = endLayerDrag;
     row.onclick = () => {
+      if (idx !== i && sel?.paste) clearSelection();
       idx = i;
       panel();
     };
@@ -632,6 +638,9 @@ function flood(x, y) {
   return c;
 }
 function extract() {
+  if (sel?.paste?.index === idx) {
+    return { ...sel.paste, selection: sel, floating: true };
+  }
   let part = selected(),
     base = sel
       ? combine(clone(active()), sel.mask, "destination-out")
@@ -641,7 +650,8 @@ function extract() {
 function transform(d, matrix) {
   let out = clone(d.base),
     g = ctx(out);
-  g.setTransform(matrix);
+  const placement = d.floating ? matrix.multiply(d.placement) : matrix;
+  g.setTransform(placement);
   g.imageSmoothingEnabled = zoom < 8;
   g.drawImage(d.part, 0, 0);
   g.resetTransform();
@@ -652,6 +662,9 @@ function transform(d, matrix) {
     ctx(m).setTransform(matrix);
     ctx(m).drawImage(d.selection.mask, 0, 0);
     sel = bounds(m);
+    if (sel && d.floating) {
+      sel.paste = { index: idx, base: d.base, part: d.part, placement };
+    }
   }
 }
 function center() {
@@ -909,37 +922,45 @@ async function copy() {
   }
 }
 function pasteImage(im) {
-  let w = Math.max(W, im.width),
-    h = Math.max(H, im.height);
-  function apply(grow) {
+  const w = Math.max(W, im.width), h = Math.max(H, im.height);
+  const overflow = w > W || h > H;
+  function apply(newLayer) {
+    const grow = overflow && form.elements.grow.checked;
     if (grow && !valid(w, h)) return false;
     change(() => {
       if (grow) resize(w, h, 0, 0);
-      layer("貼り付け");
+      if (newLayer) layer("貼り付け");
+      const width = Math.min(W, im.width), height = Math.min(H, im.height);
+      sel = { x: 0, y: 0, w: width, h: height, mask: maskRect(0, 0, width, height) };
+      if (!newLayer) {
+        // Keep the original layer intact under the paste until positioning is done.
+        const part = canvas(width, height);
+        ctx(part).drawImage(im, 0, 0);
+        sel.paste = { index: idx, base: active(), part, placement: new DOMMatrix() };
+        current().c = clone(active());
+      }
       ctx(active()).drawImage(im, 0, 0);
-      sel = bounds(maskRect(0, 0, im.width, im.height));
       choose(0);
     });
   }
-  if (w > W || h > H) {
-    modal(
-      "キャンバスを拡張しますか？",
-      "<p>" + w + " × " + h + " px に拡張すると画像全体が収まります。</p>",
-      () => apply(true),
-      "拡張する",
-    );
-    let b = button(
-      $("form .row"),
-      null,
-      "拡張しない",
-      () => {
-        dialog.close();
-        apply(false);
-      },
-      "拡張しない",
-    );
-    $("form .row").insertBefore(b, $("form .primary"));
-  } else apply(false);
+  modal(
+    "貼り付け先を選択",
+    '<div id="pasteTarget"></div>' +
+      (overflow
+        ? `<label>キャンバスを${w}×${h}pxに拡張<input name="grow" type="checkbox" checked></label>
+           <small>拡張しない場合は、はみ出した部分が切り取られます。</small>`
+        : ""),
+    () => apply(true),
+    "新しいレイヤー",
+  );
+  const target = $("#pasteTarget");
+  target.textContent = "現在のレイヤー：" + current().name +
+    (!current().visible ? "（非表示）" : "");
+  const existing = button($("form .row"), null, "現在のレイヤーに貼り付け", () => {
+    if (apply(false) !== false) dialog.close();
+  }, "現在のレイヤー");
+  $("form .row").insertBefore(existing, $("form .primary"));
+  $("form .primary").focus();
 }
 async function readClip() {
   try {
@@ -1076,7 +1097,7 @@ stage.onpointerdown = (e) => {
     return;
   }
   if (action) {
-    saveState();
+    saveState(true);
     drag = { ...d, ...extract(), type: e.button === 2 ? "rotate" : action };
     return;
   }
@@ -1094,7 +1115,7 @@ stage.onpointerdown = (e) => {
   }
   if (outside) return;
   if (tool === 0) {
-    saveState();
+    saveState(true);
     drag = { ...d, ...extract(), type: "move" };
     return;
   }
