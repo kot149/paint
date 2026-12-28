@@ -251,6 +251,7 @@ function overlay() {
     g.drawImage(sel.mask, X, Y, W * zoom, H * zoom);
     g.restore();
     outlineBox(g, a, b, x - a, y - b);
+    if (tool !== 0) return;
     g.fillStyle = "#ff7859";
     g.fillRect(x - 5, y - 5, 10, 10);
     g.strokeRect(x - 5, y - 5, 10, 10);
@@ -424,6 +425,9 @@ const toolList = [
 function choose(t) {
   if (t === 10) return crop();
   tool = t;
+  if (t === 0 || t > 4) lastS = -Infinity;
+  over.style.cursor = t === 0 ? "move" : t === 11 ? "grab" : t === 12 ? "zoom-in" : "crosshair";
+  if (sel) overlay();
   let p = $("#options"),
     [ic, name] = toolList[t];
   document
@@ -940,7 +944,7 @@ function pasteImage(im) {
         current().c = clone(active());
       }
       ctx(active()).drawImage(im, 0, 0);
-      choose(0);
+      if (tool !== 0) toast("Mキーで貼り付けた画像を移動できます");
     });
   }
   modal(
@@ -1022,7 +1026,7 @@ const point = (e) => {
   return [(e.clientX - r.x - X) / zoom, (e.clientY - r.y - Y) / zoom];
 };
 function hit(x, y) {
-  if (!sel || tool > 4) return;
+  if (!sel || tool !== 0) return;
   let [a, b] = handles(),
     dx = x * zoom + X - a,
     dy = y * zoom + Y - b;
@@ -1293,7 +1297,7 @@ function clearSelection() {
 function help() {
   modal(
     "操作ガイド",
-    '<div style="line-height:2">S を 650 ms 以内に連打して選択ツールを切り替えます。<br>Shift を押しながらドラッグすると正方形・真円になります。<br>選択内をドラッグして移動、右下の四角で拡縮、丸で回転。Shift で縦横比固定・15° 刻みの回転。<br>ホイールで移動、Ctrl＋ホイールでズーム。Space＋ドラッグで表示位置を移動。<br>レイヤー名はダブルクリックで変更できます。<br>PNG は表示結果、プロジェクトはレイヤーを保存します。</div>',
+    '<div style="line-height:2">S を 650 ms 以内に連打して選択ツールを切り替えます。<br>Shift を押しながらドラッグすると正方形・真円になります。<br>選択ツールでは範囲内からも選択し直せます。Mで移動ツールに切り替え、ドラッグで移動、右下の四角で拡縮、丸で回転。Shift で縦横比固定・15° 刻みの回転。<br>ホイールで移動、Ctrl＋ホイールでズーム。Space＋ドラッグで表示位置を移動。<br>レイヤー名はダブルクリックで変更できます。<br>PNG は表示結果、プロジェクトはレイヤーを保存します。</div>',
     () => {},
     "閉じる",
   );
