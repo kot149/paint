@@ -981,7 +981,11 @@ over.onpointerdown = (e) => {
     magnify(zoom * (e.button === 2 ? 0.8 : 1.25), x * zoom + X, y * zoom + Y);
     return;
   }
-  if (ix < 0 || iy < 0 || ix >= W || iy >= H) return;
+  if (tool === 1) {
+    // Start margin drags at the closest edge, including the right and bottom boundaries.
+    d.x = Math.max(0, Math.min(W, x));
+    d.y = Math.max(0, Math.min(H, y));
+  } else if (ix < 0 || iy < 0 || ix >= W || iy >= H) return;
   if (tool === 0) {
     saveState();
     drag = { ...d, ...extract(), type: "move" };
@@ -1062,14 +1066,15 @@ over.onpointermove = (e) => {
       for (let p of d.points) g.lineTo(...p);
       g.fill();
     } else {
-      let u = Math.round(d.x),
-        v = Math.round(d.y),
-        w = Math.round(x) - u,
-        h = Math.round(y) - v;
+      const u = Math.round(d.x), v = Math.round(d.y);
+      let w = Math.round(x) - u, h = Math.round(y) - v;
       if (e.shiftKey) {
+        const left = w < 0 || (w === 0 && u === W);
+        const up = h < 0 || (h === 0 && v === H);
         let s = Math.max(Math.abs(w), Math.abs(h));
-        w = w < 0 ? -s : s;
-        h = h < 0 ? -s : s;
+        if (tool === 1) s = Math.min(s, left ? u : W - u, up ? v : H - v);
+        w = left ? -s : s;
+        h = up ? -s : s;
       }
       if (tool === 1) g.fillRect(u, v, w, h);
       else {
