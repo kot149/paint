@@ -1,27 +1,39 @@
-const $ = (s) => document.querySelector(s),
-  el = (t) => document.createElement(t),
+import { icon, toolList, type IconName } from "./tools";
+import type { Area, Drag, Layer, Region, Snapshot, Transform } from "./editor";
+
+function $<K extends keyof HTMLElementTagNameMap>(selector: K): HTMLElementTagNameMap[K];
+function $(selector: "#overlay" | "#art"): HTMLCanvasElement;
+function $(
+  selector: "#scale" | "#file" | "#hex" | "#opacity" | "#sz" | "#num" | "#al" | "#options input",
+): HTMLInputElement;
+function $(selector: "#undo" | "#redo" | "#up" | "#down" | "#merge" | "#remove"): HTMLButtonElement;
+function $(selector: ".menu"): HTMLElement | null;
+function $(selector: string): HTMLElement;
+function $(selector: string) {
+  return document.querySelector<HTMLElement>(selector)!;
+}
+
+const el = <K extends keyof HTMLElementTagNameMap>(t: K) => document.createElement(t),
   stage = $("#stage"),
   art = $("#art"),
   over = $("#overlay"),
   paper = $("#paper"),
   dialog = $("dialog"),
   form = $("form");
-const icon = (name, size = 18) =>
-  '<svg width="' +
-  size +
-  '" height="' +
-  size +
-  '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
-  icons[name] +
-  "</svg>";
-function button(parent, name, label, fn, caption = "", cls = "") {
+function button(
+  parent: HTMLElement,
+  name: IconName | null,
+  label: string,
+  fn: (button: HTMLButtonElement) => void,
+  caption = "",
+  cls = "",
+) {
   let b = el("button");
   b.type = "button";
   b.title = label;
   b.setAttribute("aria-label", label);
   b.className = cls;
-  b.innerHTML =
-    (name ? icon(name, parent.id === "tools" ? 20 : 17) : "") + caption;
+  b.innerHTML = (name ? icon(name, parent.id === "tools" ? 20 : 17) : "") + caption;
   b.onclick = () => {
     b.blur();
     fn(b);
@@ -29,16 +41,21 @@ function button(parent, name, label, fn, caption = "", cls = "") {
   parent.append(b);
   return b;
 }
-function divider(p) {
+function divider(p: HTMLElement) {
   p.append(el("b"));
 }
-let timer;
-function toast(t) {
+let timer: number;
+function toast(t: string) {
   $("#toast").textContent = t;
   clearTimeout(timer);
-  timer = setTimeout(() => ($("#toast").textContent = ""), 2500);
+  timer = window.setTimeout(() => ($("#toast").textContent = ""), 2500);
 }
-function modal(title, html, fn, ok = "適用") {
+function modal(
+  title: string,
+  html: string,
+  fn: (values: Record<string, string>) => void | false,
+  ok = "適用",
+) {
   form.innerHTML =
     "<h2>" +
     title +
@@ -50,15 +67,18 @@ function modal(title, html, fn, ok = "適用") {
   $("form button").onclick = () => dialog.close();
   form.onsubmit = (e) => {
     e.preventDefault();
-    if (fn(Object.fromEntries(new FormData(form))) !== false) dialog.close();
+    const values: Record<string, string> = {};
+    for (const [key, value] of new FormData(form))
+      if (typeof value === "string") values[key] = value;
+    if (fn(values) !== false) dialog.close();
   };
   dialog.showModal();
 }
 let W = 1200,
   H = 800,
-  layers = [],
+  layers: Layer[] = [],
   idx = -1,
-  sel = null,
+  sel: Region | null = null,
   zoom = 1,
   X = 0,
   Y = 0,
@@ -68,12 +88,12 @@ let W = 1200,
   alpha = 100,
   tolerance = 35,
   filename = "無題",
-  historyBack = [],
-  future = [],
-  drag = null,
+  historyBack: Snapshot[] = [],
+  future: Snapshot[] = [],
+  drag: Drag | null = null,
   space = false,
   grid = true;
-const ctx = (c) => c.getContext("2d", { willReadFrequently: true }),
+const ctx = (c: HTMLCanvasElement) => c.getContext("2d", { willReadFrequently: true })!,
   current = () => layers[idx],
   active = () => current().c;
 function canvas(w = W, h = H) {
@@ -82,17 +102,17 @@ function canvas(w = W, h = H) {
   c.height = h;
   return c;
 }
-function clone(c) {
+function clone(c: HTMLCanvasElement) {
   let n = canvas(c.width, c.height);
   ctx(n).drawImage(c, 0, 0);
   return n;
 }
-function layer(name, c = canvas()) {
+function layer(name: string, c = canvas()) {
   let l = { name, c, opacity: 100, visible: true };
   layers.splice(++idx, 0, l);
   return l;
 }
-function composite(c, ls = layers) {
+function composite(c: HTMLCanvasElement, ls = layers) {
   let g = ctx(c);
   g.clearRect(0, 0, W, H);
   for (let l of ls)
@@ -103,7 +123,7 @@ function composite(c, ls = layers) {
   g.globalAlpha = 1;
   return c;
 }
-function snapshot() {
+function snapshot(): Snapshot {
   return {
     W,
     H,
@@ -117,15 +137,17 @@ function saveState(keepPaste = false) {
   historyBack.push(snapshot());
   // A new edit commits the pasted pixels. Moving the paste keeps its backing image.
   if (!keepPaste && sel?.paste) {
-    const { paste, ...area } = sel;
+    const { paste: _paste, ...area } = sel;
     sel = area;
   }
   future = [];
   while (
     historyBack.length > 1 &&
     (historyBack.length > 30 ||
-      historyBack.reduce((n, s) => n + s.W * s.H * (s.layers.length + 1 + (s.sel?.paste ? 2 : 0)), 0) >
-        48e6)
+      historyBack.reduce(
+        (n, s) => n + s.W * s.H * (s.layers.length + 1 + (s.sel?.paste ? 2 : 0)),
+        0,
+      ) > 48e6)
   )
     historyBack.shift();
 }
@@ -133,13 +155,13 @@ function undo(redo = false) {
   let a = redo ? future : historyBack;
   if (!a.length) return;
   (redo ? historyBack : future).push(snapshot());
-  let s = a.pop(),
+  let s = a.pop()!,
     fitNeeded = s.W !== W || s.H !== H;
   ({ W, H, idx, filename, sel, layers } = s);
   if (fitNeeded) fit();
   refresh();
 }
-function change(fn) {
+function change(fn: () => void) {
   saveState();
   fn();
   refresh();
@@ -153,17 +175,13 @@ function refresh() {
   $("#redo").disabled = !future.length;
 }
 function fit() {
-  zoom = Math.min(
-    1,
-    (stage.clientWidth - 90) / W,
-    (stage.clientHeight - 90) / H,
-  );
+  zoom = Math.min(1, (stage.clientWidth - 90) / W, (stage.clientHeight - 90) / H);
   zoom = Math.max(0.001, zoom);
   X = Math.round((stage.clientWidth - W * zoom) / 2);
   Y = Math.round((stage.clientHeight - H * zoom) / 2);
   position();
 }
-function magnify(z, x = stage.clientWidth / 2, y = stage.clientHeight / 2) {
+function magnify(z: number, x = stage.clientWidth / 2, y = stage.clientHeight / 2) {
   z = Math.min(64, Math.max(0.001, z));
   X = x - ((x - X) * z) / zoom;
   Y = y - ((y - Y) * z) / zoom;
@@ -179,7 +197,7 @@ function position() {
   });
   art.style.imageRendering = zoom >= 1 ? "pixelated" : "auto";
   $("#percent").textContent = Math.round(zoom * 1000) / 10 + "%";
-  $("#scale").value = Math.log2(zoom);
+  $("#scale").valueAsNumber = Math.log2(zoom);
   overlay();
 }
 function draw() {
@@ -191,10 +209,16 @@ function draw() {
   $("#dims").textContent = W + " × " + H + " px";
   position();
 }
-function handles() {
+function handles(sel: Area) {
   return [X + (sel.x + sel.w) * zoom, Y + (sel.y + sel.h) * zoom];
 }
-function outlineBox(g, x, y, width, height) {
+function outlineBox(
+  g: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+) {
   g.strokeStyle = "#111";
   g.strokeRect(x, y, width, height);
   g.setLineDash([5, 4]);
@@ -209,28 +233,20 @@ function overlay() {
   g.clearRect(0, 0, w, h);
   if (grid && zoom >= 8) {
     g.fillStyle = "#7777";
-    for (
-      let i = Math.max(0, Math.ceil(-X / zoom));
-      i <= W && X + i * zoom < w;
-      i++
-    )
+    for (let i = Math.max(0, Math.ceil(-X / zoom)); i <= W && X + i * zoom < w; i++)
       g.fillRect(Math.round(X + i * zoom), Y, 1, H * zoom);
-    for (
-      let j = Math.max(0, Math.ceil(-Y / zoom));
-      j <= H && Y + j * zoom < h;
-      j++
-    )
+    for (let j = Math.max(0, Math.ceil(-Y / zoom)); j <= H && Y + j * zoom < h; j++)
       g.fillRect(X, Math.round(Y + j * zoom), W * zoom, 1);
   }
   const preview = drag?.type === "rectangle" ? drag : null;
   const area = preview ? preview.area : sel;
-  $("#selection").textContent = area
-    ? "選択  " + area.w + " × " + area.h + " px"
-    : "";
+  $("#selection").textContent = area ? "選択  " + area.w + " × " + area.h + " px" : "";
   if (preview) {
     if (!area) return;
-    const x = X + area.x * zoom, y = Y + area.y * zoom;
-    const width = area.w * zoom, height = area.h * zoom;
+    const x = X + area.x * zoom,
+      y = Y + area.y * zoom;
+    const width = area.w * zoom,
+      height = area.h * zoom;
     g.save();
     g.beginPath();
     g.rect(X, Y, W * zoom, H * zoom);
@@ -242,7 +258,7 @@ function overlay() {
     return;
   }
   if (sel) {
-    let [x, y] = handles(),
+    let [x, y] = handles(sel),
       a = X + sel.x * zoom,
       b = Y + sel.y * zoom;
     g.save();
@@ -264,7 +280,7 @@ function overlay() {
   }
 }
 const layerList = $("#layers");
-let draggedLayer = null;
+let draggedLayer: Layer | null = null;
 
 function clearDropLine() {
   layerList.querySelector("[data-drop]")?.removeAttribute("data-drop");
@@ -275,11 +291,10 @@ function endLayerDrag() {
   draggedLayer = null;
 }
 // Rows run top to bottom, while the compositing array runs bottom to top.
-function layerDestination(y) {
+function layerDestination(y: number, from: number) {
   clearDropLine();
-  const from = layers.indexOf(draggedLayer);
-  const rows = Array.from(layerList.children);
-  const gap = rows.findIndex((row, i) => {
+  const rows = layerList.querySelectorAll<HTMLElement>(".row");
+  const gap = Array.from(rows).findIndex((row, i) => {
     const rect = row.getBoundingClientRect();
     const middle = rect.top + rect.height / 2;
     return y < middle + (i < rows.length - 1 - from ? 1 : 0);
@@ -287,7 +302,7 @@ function layerDestination(y) {
   const boundary = gap < 0 ? 0 : rows.length - gap;
   const to = boundary > from ? boundary - 1 : boundary;
   if (to !== from) {
-    if (gap < 0) rows.at(-1).dataset.drop = "below";
+    if (gap < 0) rows[rows.length - 1].dataset.drop = "below";
     else rows[gap].dataset.drop = "above";
   }
   return to;
@@ -295,18 +310,18 @@ function layerDestination(y) {
 layerList.ondragover = (e) => {
   if (!draggedLayer) return;
   e.preventDefault();
-  e.dataTransfer.dropEffect = "move";
-  layerDestination(e.clientY);
+  e.dataTransfer!.dropEffect = "move";
+  layerDestination(e.clientY, layers.indexOf(draggedLayer));
 };
 layerList.ondragleave = (e) => {
-  if (!layerList.contains(e.relatedTarget)) clearDropLine();
+  if (!(e.relatedTarget instanceof Node && layerList.contains(e.relatedTarget))) clearDropLine();
 };
 layerList.ondrop = (e) => {
   if (!draggedLayer) return;
   e.preventDefault();
   e.stopPropagation();
   const from = layers.indexOf(draggedLayer);
-  const to = layerDestination(e.clientY);
+  const to = layerDestination(e.clientY, from);
   endLayerDrag();
   moveLayer(from, to);
 };
@@ -320,8 +335,8 @@ function panel() {
     row.draggable = layers.length > 1;
     row.ondragstart = (e) => {
       draggedLayer = l;
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("application/x-paint-layer", String(i));
+      e.dataTransfer!.effectAllowed = "move";
+      e.dataTransfer!.setData("application/x-paint-layer", String(i));
       row.classList.add("dragging");
     };
     row.ondragend = endLayerDrag;
@@ -346,18 +361,18 @@ function panel() {
     };
     p.prepend(row);
   });
-  $("#opacity").value = current().opacity;
+  $("#opacity").valueAsNumber = current().opacity;
   $(".opacity output").textContent = current().opacity + "%";
   $("#up").disabled = idx === layers.length - 1;
   $("#down").disabled = $("#merge").disabled = !idx;
   $("#remove").disabled = layers.length === 1;
 }
 let sliding = false;
-$("#opacity").oninput = (e) => {
+$("#opacity").oninput = () => {
   if (!sliding) saveState();
   sliding = true;
-  current().opacity = +e.target.value;
-  $(".opacity output").textContent = e.target.value + "%";
+  current().opacity = $("#opacity").valueAsNumber;
+  $(".opacity output").textContent = current().opacity + "%";
   draw();
 };
 $("#opacity").onchange = () => {
@@ -367,7 +382,7 @@ $("#opacity").onchange = () => {
 function add() {
   change(() => layer("レイヤー " + (layers.length + 1)));
 }
-function moveLayer(from, to) {
+function moveLayer(from: number, to: number) {
   if (from === to || !layers[from] || !layers[to]) return;
   change(() => {
     const [moved] = layers.splice(from, 1);
@@ -375,7 +390,7 @@ function moveLayer(from, to) {
     idx = to;
   });
 }
-function swap(d) {
+function swap(d: number) {
   moveLayer(idx, idx + d);
 }
 function merge() {
@@ -407,22 +422,7 @@ function duplicate() {
     });
   });
 }
-const toolList = [
-  ["mouse-pointer-2", "移動", "M"],
-  ["square-dashed", "矩形選択", "S"],
-  ["lasso", "投げ縄選択", "SS"],
-  ["circle-dashed", "楕円選択", "SSS"],
-  ["wand-sparkles", "自動選択", "SSSS"],
-  ["brush", "ブラシ", "B"],
-  ["pencil", "鉛筆", "P"],
-  ["eraser", "消しゴム", "E"],
-  ["pipette", "カラーピッカー", "K"],
-  ["paint-bucket", "塗りつぶし", "F"],
-  ["crop", "クロップ", "Ctrl+Shift+X"],
-  ["hand", "手のひら", "H"],
-  ["zoom-in", "ズーム", "Z"],
-];
-function choose(t) {
+function choose(t: number) {
   if (t === 10) return crop();
   tool = t;
   if (t === 0 || t > 4) lastS = -Infinity;
@@ -439,19 +439,25 @@ function choose(t) {
       "beforeend",
       'サイズ <input aria-label="サイズ" id="sz" type="range" min="1" max="300"><input id="num" type="number" min="1" max="300"> px <b></b> 不透明度 <input aria-label="不透明度" id="al" type="range"><output></output>',
     );
-    $("#sz").value = $("#num").value = t === 6 ? 1 : size;
-    $("#sz").disabled = $("#num").disabled = t === 6;
-    $("#sz").oninput = (e) => ($("#num").value = size = +e.target.value);
-    $("#num").onchange = (e) =>
-      (e.target.value =
-        $("#sz").value =
+    const slider = $("#sz"),
+      number = $("#num"),
+      opacity = $("#al");
+    slider.valueAsNumber = number.valueAsNumber = t === 6 ? 1 : size;
+    slider.disabled = number.disabled = t === 6;
+    slider.oninput = () => (number.valueAsNumber = size = slider.valueAsNumber);
+    number.onchange = () => {
+      number.valueAsNumber =
+        slider.valueAsNumber =
         size =
-          Math.max(1, Math.min(300, +e.target.value)));
-    $("#al").value = alpha;
-    $("#al").oninput = (e) => {
-      $("#options output").value = (alpha = +e.target.value) + "%";
+          Math.max(1, Math.min(300, +number.value));
     };
-    $("#al").oninput({ target: $("#al") });
+    opacity.valueAsNumber = alpha;
+    const updateOpacity = () => {
+      alpha = opacity.valueAsNumber;
+      $("#options output").textContent = alpha + "%";
+    };
+    opacity.oninput = updateOpacity;
+    updateOpacity();
   } else if (t === 4 || t === 9) {
     p.insertAdjacentHTML(
       "beforeend",
@@ -461,8 +467,10 @@ function choose(t) {
         tolerance +
         "</output>",
     );
-    $("#options input").oninput = (e) =>
-      ($("#options output").value = tolerance = +e.target.value);
+    $("#options input").oninput = () => {
+      tolerance = $("#options input").valueAsNumber;
+      $("#options output").textContent = String(tolerance);
+    };
   } else
     p.append(
       [
@@ -488,24 +496,18 @@ function choose(t) {
 let hue = 12,
   sat = 0.65,
   val = 1;
-function setColor(hex) {
+function setColor(hex?: string) {
   if (hex) {
     let [r, g, b] = hex
         .slice(1)
-        .match(/../g)
+        .match(/../g)!
         .map((v) => parseInt(v, 16) / 255),
       d = Math.max(r, g, b) - Math.min(r, g, b);
     val = Math.max(r, g, b);
     sat = val ? d / val : 0;
     if (d)
       hue =
-        ((val === r
-          ? (g - b) / d
-          : val === g
-            ? 2 + (b - r) / d
-            : 4 + (r - g) / d) *
-          60 +
-          360) %
+        ((val === r ? (g - b) / d : val === g ? 2 + (b - r) / d : 4 + (r - g) / d) * 60 + 360) %
         360;
   }
   color =
@@ -513,9 +515,7 @@ function setColor(hex) {
     [5, 3, 1]
       .map((n) => {
         let k = (n + hue / 60) % 6;
-        return Math.round(
-          255 * val * (1 - sat * Math.max(0, Math.min(k, 4 - k, 1))),
-        )
+        return Math.round(255 * val * (1 - sat * Math.max(0, Math.min(k, 4 - k, 1))))
           .toString(16)
           .padStart(2, "0");
       })
@@ -533,7 +533,7 @@ for (let p of [$("#sv"), $("#hue")])
     p.onpointermove = (e) => {
       if (!e.buttons) return;
       let b = p.getBoundingClientRect(),
-        unit = (n) => Math.min(1, Math.max(0, n)),
+        unit = (n: number) => Math.min(1, Math.max(0, n)),
         x = unit((e.clientX - b.x) / b.width);
       if (p.id === "sv") {
         sat = x;
@@ -543,10 +543,10 @@ for (let p of [$("#sv"), $("#hue")])
     };
     p.onpointermove(e);
   };
-$("#hex").onchange = (e) =>
-  setColor(
-    /^[a-f0-9]{6}$/i.test(e.target.value) ? "#" + e.target.value : color,
-  );
+$("#hex").onchange = () => {
+  const hex = $("#hex").value;
+  setColor(/^[a-f0-9]{6}$/i.test(hex) ? "#" + hex : color);
+};
 $("#chip").onclick = () => {
   let i = el("input");
   i.type = "color";
@@ -554,14 +554,13 @@ $("#chip").onclick = () => {
   i.oninput = () => setColor(i.value);
   i.click();
 };
-for (let h of "ffffff c0c2cb 71747e 34353d 101019 ff645e ff9754 ffd25c fff3ad 71ce83 44c9b0 58c7ed 578aff 7362ed af78ed e778c3 f893a5 a16b56".split(
-  " ",
-))
-  button($("#palette"), null, "#" + h, () =>
-    setColor("#" + h),
-  ).style.background = "#" + h;
+for (const swatch of document.querySelectorAll<HTMLButtonElement>("#palette button"))
+  swatch.onclick = () => {
+    swatch.blur();
+    setColor(swatch.title);
+  };
 // A selection is an alpha mask in document coordinates.
-function bounds(c) {
+function bounds(c: HTMLCanvasElement) {
   let d = ctx(c).getImageData(0, 0, W, H).data,
     x = W,
     y = H,
@@ -589,7 +588,7 @@ function all() {
   sel = { mask: c, x: 0, y: 0, w: W, h: H };
   overlay();
 }
-function combine(c, m, mode) {
+function combine(c: HTMLCanvasElement, m: HTMLCanvasElement, mode: GlobalCompositeOperation) {
   let g = ctx(c);
   g.save();
   g.globalCompositeOperation = mode;
@@ -613,7 +612,7 @@ function erase(fill = false) {
     }
   });
 }
-function flood(x, y) {
+function flood(x: number, y: number) {
   let c = canvas(),
     g = ctx(c),
     img = g.createImageData(W, H),
@@ -623,10 +622,9 @@ function flood(x, y) {
     k = start * 4,
     q = new Int32Array(W * H),
     n = 0;
-  function visit(i) {
+  function visit(i: number) {
     if (out[i]) return;
-    for (let j = 0; j < 4; j++)
-      if (Math.abs(d[i * 4 + j] - d[k + j]) > tolerance) return;
+    for (let j = 0; j < 4; j++) if (Math.abs(d[i * 4 + j] - d[k + j]) > tolerance) return;
     out[i] = 0xff5779ff;
     q[n++] = i;
   }
@@ -641,20 +639,18 @@ function flood(x, y) {
   g.putImageData(img, 0, 0);
   return c;
 }
-function extract() {
+function extract(): Transform {
   if (sel?.paste?.index === idx) {
-    return { ...sel.paste, selection: sel, floating: true };
+    return { ...sel.paste, selection: sel };
   }
   let part = selected(),
-    base = sel
-      ? combine(clone(active()), sel.mask, "destination-out")
-      : canvas();
+    base = sel ? combine(clone(active()), sel.mask, "destination-out") : canvas();
   return { part, base, selection: sel };
 }
-function transform(d, matrix) {
+function transform(d: Transform, matrix: DOMMatrix) {
   let out = clone(d.base),
     g = ctx(out);
-  const placement = d.floating ? matrix.multiply(d.placement) : matrix;
+  const placement = d.placement ? matrix.multiply(d.placement) : matrix;
   g.setTransform(placement);
   g.imageSmoothingEnabled = zoom < 8;
   g.drawImage(d.part, 0, 0);
@@ -666,7 +662,7 @@ function transform(d, matrix) {
     ctx(m).setTransform(matrix);
     ctx(m).drawImage(d.selection.mask, 0, 0);
     sel = bounds(m);
-    if (sel && d.floating) {
+    if (sel && d.placement) {
       sel.paste = { index: idx, base: d.base, part: d.part, placement };
     }
   }
@@ -678,10 +674,7 @@ function center() {
   change(() =>
     transform(
       d,
-      new DOMMatrix().translate(
-        Math.round((W - b.w) / 2) - b.x,
-        Math.round((H - b.h) / 2) - b.y,
-      ),
+      new DOMMatrix().translate(Math.round((W - b.w) / 2) - b.x, Math.round((H - b.h) / 2) - b.y),
     ),
   );
 }
@@ -720,7 +713,7 @@ function outline() {
     },
   );
 }
-function resize(w, h, x, y, algorithm) {
+function resize(w: number, h: number, x = 0, y = 0, algorithm?: string) {
   for (let l of layers) {
     let c = canvas(w, h),
       g = ctx(c);
@@ -738,31 +731,21 @@ function resize(w, h, x, y, algorithm) {
 }
 function crop() {
   if (!sel) return toast("クロップする範囲を選択してください");
+  const { mask, w, h, x, y } = sel;
   change(() => {
-    for (let l of layers) combine(l.c, sel.mask, "destination-in");
-    resize(sel.w, sel.h, -sel.x, -sel.y);
+    for (let l of layers) combine(l.c, mask, "destination-in");
+    resize(w, h, -x, -y);
   });
 }
-function valid(w, h) {
-  if (w > 0 && h > 0 && w <= 16384 && h <= 16384 && w * h <= 24000000)
-    return true;
+function valid(w: number, h: number) {
+  if (w > 0 && h > 0 && w <= 16384 && h <= 16384 && w * h <= 24000000) return true;
   alert("各辺は 1〜16384 px、合計は 2400 万画素以内にしてください");
   return false;
 }
-function dimensions(mode) {
+function dimensions(mode: 0 | 1 | 2) {
   let scale = mode === 1,
     create = mode === 0;
-  let anchors = [
-    "左上",
-    "上",
-    "右上",
-    "左",
-    "中央",
-    "右",
-    "左下",
-    "下",
-    "右下",
-  ];
+  let anchors = ["左上", "上", "右上", "左", "中央", "右", "左下", "下", "右下"];
   modal(
     ["新規作成", "画像のリサイズ", "キャンバスサイズ"][mode],
     (scale
@@ -793,8 +776,8 @@ function dimensions(mode) {
             "</select></label>"),
     (v) => {
       let pct = v.unit === "%",
-        w = Math.round(v.w * (pct ? W / 100 : 1)),
-        h = Math.round(v.h * (pct ? H / 100 : 1));
+        w = Math.round(+v.w * (pct ? W / 100 : 1)),
+        h = Math.round(+v.h * (pct ? H / 100 : 1));
       if (!valid(w, h)) return false;
       change(() => {
         if (create) {
@@ -822,23 +805,25 @@ function dimensions(mode) {
     },
   );
   if (!scale) return;
-  let { unit, w, h, lock } = form.elements;
+  const unit = form.querySelector("select")!;
+  const w = form.querySelector<HTMLInputElement>('[name="w"]')!;
+  const h = form.querySelector<HTMLInputElement>('[name="h"]')!;
+  const lock = form.querySelector<HTMLInputElement>('[name="lock"]')!;
   unit.onchange = () => {
     let pct = unit.value === "%";
-    w.value = pct ? 100 : W;
-    h.value = pct ? 100 : H;
-    w.step = h.step = pct ? 0.01 : 1;
-    w.min = h.min = pct ? 0.01 : 1;
+    w.valueAsNumber = pct ? 100 : W;
+    h.valueAsNumber = pct ? 100 : H;
+    w.step = h.step = w.min = h.min = pct ? "0.01" : "1";
   };
-  function linked(a, b, f) {
+  function linked(a: HTMLInputElement, b: HTMLInputElement, f: number) {
     if (!lock.checked || !a.value) return;
-    b.value =
-      unit.value === "%" ? a.value : Math.max(1, Math.round(a.value * f));
+    b.valueAsNumber =
+      unit.value === "%" ? a.valueAsNumber : Math.max(1, Math.round(a.valueAsNumber * f));
   }
   w.oninput = lock.onchange = () => linked(w, h, H / W);
   h.oninput = () => linked(h, w, W / H);
 }
-function download(blob, suffix) {
+function download(blob: Blob, suffix: string) {
   let a = el("a");
   a.href = URL.createObjectURL(blob);
   a.download = filename + suffix;
@@ -846,7 +831,7 @@ function download(blob, suffix) {
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
 function save() {
-  art.toBlob((b) => download(b, ".png"));
+  art.toBlob((b) => (b ? download(b, ".png") : toast("PNGを保存できませんでした")));
 }
 function project() {
   download(
@@ -861,30 +846,42 @@ function project() {
     ".paintproj",
   );
 }
-async function openFile(file, paste = false) {
+async function openFile(file: File | undefined, paste = false) {
   if (!file) return;
   try {
     let name = file.name.replace(/\.[^.]*$/, "");
     if (!paste && file.name.endsWith(".paintproj")) {
-      let s = JSON.parse(await file.text());
+      const s = JSON.parse(await file.text());
       if (
         !Number.isInteger(s.W) ||
         !Number.isInteger(s.H) ||
         !valid(s.W, s.H) ||
         !Number.isInteger(s.idx) ||
+        !Array.isArray(s.layers) ||
         !s.layers[s.idx]
       )
         throw Error();
-      for (let l of s.layers) {
-        if (!l.c.startsWith("data:image/png;base64,")) throw Error();
+      const loaded: Layer[] = [];
+      for (const { name, visible, opacity, c } of s.layers) {
+        if (
+          typeof name !== "string" ||
+          typeof visible !== "boolean" ||
+          !Number.isFinite(opacity) ||
+          opacity < 0 ||
+          opacity > 100 ||
+          typeof c !== "string" ||
+          !c.startsWith("data:image/png;base64,")
+        )
+          throw Error();
         let im = new Image();
-        im.src = l.c;
+        im.src = c;
         await im.decode();
-        l.c = canvas(s.W, s.H);
-        ctx(l.c).drawImage(im, 0, 0);
+        const image = canvas(s.W, s.H);
+        ctx(image).drawImage(im, 0, 0);
+        loaded.push({ name, visible, opacity, c: image });
       }
       change(() => {
-        layers = s.layers;
+        layers = loaded;
         idx = s.idx;
         W = s.W;
         H = s.H;
@@ -909,32 +906,34 @@ async function openFile(file, paste = false) {
     toast("画像を読み込めませんでした");
   }
 }
-let clip;
+let clip: HTMLCanvasElement | undefined;
 async function copy() {
   let b = sel || { x: 0, y: 0, w: W, h: H };
-  clip = canvas(b.w, b.h);
-  ctx(clip).drawImage(selected(), -b.x, -b.y);
+  const image = canvas(b.w, b.h);
+  ctx(image).drawImage(selected(), -b.x, -b.y);
+  clip = image;
   try {
-    await navigator.clipboard.write([
-      new ClipboardItem({
-        "image/png": new Promise((resolve) => clip.toBlob(resolve)),
-      }),
-    ]);
+    const { promise, resolve, reject } = Promise.withResolvers<Blob>();
+    const item = new ClipboardItem({ "image/png": promise });
+    image.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("PNG encoding failed"))));
+    await navigator.clipboard.write([item]);
     toast("コピーしました");
   } catch {
     toast("アプリ内にコピーしました");
   }
 }
-function pasteImage(im) {
-  const w = Math.max(W, im.width), h = Math.max(H, im.height);
+function pasteImage(im: ImageBitmap | HTMLCanvasElement) {
+  const w = Math.max(W, im.width),
+    h = Math.max(H, im.height);
   const overflow = w > W || h > H;
-  function apply(newLayer) {
-    const grow = overflow && form.elements.grow.value === "expand";
+  function apply(newLayer: boolean) {
+    const grow = overflow && new FormData(form).get("grow") === "expand";
     if (grow && !valid(w, h)) return false;
     change(() => {
       if (grow) resize(w, h, 0, 0);
       if (newLayer) layer("貼り付け");
-      const width = Math.min(W, im.width), height = Math.min(H, im.height);
+      const width = Math.min(W, im.width),
+        height = Math.min(H, im.height);
       sel = { x: 0, y: 0, w: width, h: height, mask: maskRect(0, 0, width, height) };
       if (!newLayer) {
         // Keep the original layer intact under the paste until positioning is done.
@@ -962,11 +961,17 @@ function pasteImage(im) {
     "新しいレイヤー",
   );
   const target = $("#pasteTarget");
-  target.textContent = "現在のレイヤー：" + current().name +
-    (!current().visible ? "（非表示）" : "");
-  const existing = button($("form .row"), null, "現在のレイヤーに貼り付け", () => {
-    if (apply(false) !== false) dialog.close();
-  }, "現在のレイヤー");
+  target.textContent =
+    "現在のレイヤー：" + current().name + (!current().visible ? "（非表示）" : "");
+  const existing = button(
+    $("form .row"),
+    null,
+    "現在のレイヤーに貼り付け",
+    () => {
+      if (apply(false) !== false) dialog.close();
+    },
+    "現在のレイヤー",
+  );
   $("form .row").insertBefore(existing, $("form .primary"));
   if (overflow) {
     $("#pasteSize input:checked").focus();
@@ -990,7 +995,7 @@ async function readClip() {
 }
 function typing() {
   return (
-    document.activeElement.matches(
+    document.activeElement?.matches(
       "input[type=text],input:not([type]),input[type=number],textarea",
     ) || dialog.open
   );
@@ -1000,34 +1005,35 @@ window.addEventListener(
   (e) => {
     if (typing()) return;
     e.preventDefault();
-    let f = [...e.clipboardData.files].find((f) => f.type.startsWith("image/"));
-    if (f) openFile(f, true);
+    let f = Array.from(e.clipboardData?.files ?? []).find((f) => f.type.startsWith("image/"));
+    if (f) void openFile(f, true);
     else if (clip) pasteImage(clip);
     else toast("画像がありません");
   },
   true,
 );
-$("#file").onchange = (e) => {
-  openFile(e.target.files[0]);
-  e.target.value = "";
+$("#file").onchange = () => {
+  const input = $("#file");
+  void openFile(input.files?.[0]);
+  input.value = "";
 };
 window.ondragover = (e) => e.preventDefault();
 window.ondrop = (e) => {
   e.preventDefault();
-  openFile(e.dataTransfer.files[0]);
+  void openFile(e.dataTransfer?.files[0]);
 };
-function maskRect(x, y, w, h) {
+function maskRect(x: number, y: number, w: number, h: number) {
   let c = maskCanvas();
   ctx(c).fillRect(x, y, w, h);
   return c;
 }
-const point = (e) => {
+const point = (e: PointerEvent): [number, number] => {
   let r = stage.getBoundingClientRect();
   return [(e.clientX - r.x - X) / zoom, (e.clientY - r.y - Y) / zoom];
 };
-function hit(x, y) {
+function hit(x: number, y: number): "move" | "scale" | "rotate" | undefined {
   if (!sel || tool !== 0) return;
-  let [a, b] = handles(),
+  let [a, b] = handles(sel),
     dx = x * zoom + X - a,
     dy = y * zoom + Y - b;
   if (Math.abs(dy) < 10) {
@@ -1035,12 +1041,9 @@ function hit(x, y) {
     if (Math.abs(dx - 20) < 10) return "rotate";
   }
   if (x < 0 || y < 0 || x >= W || y >= H) return;
-  if (
-    ctx(sel.mask).getImageData(Math.floor(x), Math.floor(y), 1, 1).data[3]
-  )
-    return "move";
+  if (ctx(sel.mask).getImageData(Math.floor(x), Math.floor(y), 1, 1).data[3]) return "move";
 }
-function paint(d, x, y) {
+function paint(d: Extract<Drag, { type: "paint" }>, x: number, y: number) {
   let g = ctx(d.ink);
   g.strokeStyle = g.fillStyle = color;
   g.lineCap = g.lineJoin = "round";
@@ -1076,9 +1079,16 @@ function paint(d, x, y) {
 }
 over.oncontextmenu = (e) => e.preventDefault();
 // Use the same clipped rectangle for the preview and the final selection.
-function updateRectangle(d, x, y, square) {
-  let a = Math.round(d.x), b = Math.round(d.y);
-  let w = Math.round(x) - a, h = Math.round(y) - b;
+function updateRectangle(
+  d: Extract<Drag, { type: "rectangle" }>,
+  x: number,
+  y: number,
+  square: boolean,
+) {
+  let a = Math.round(d.x),
+    b = Math.round(d.y);
+  let w = Math.round(x) - a,
+    h = Math.round(y) - b;
   if (square) {
     a = Math.max(0, Math.min(W, a));
     b = Math.max(0, Math.min(H, b));
@@ -1086,7 +1096,8 @@ function updateRectangle(d, x, y, square) {
     const up = y < b || (y === b && b === H);
     const side = Math.min(
       Math.round(Math.max(Math.abs(x - a), Math.abs(y - b))),
-      left ? a : W - a, up ? b : H - b,
+      left ? a : W - a,
+      up ? b : H - b,
     );
     w = left ? -side : side;
     h = up ? -side : side;
@@ -1095,13 +1106,11 @@ function updateRectangle(d, x, y, square) {
   const y0 = Math.max(0, Math.min(b, b + h));
   const x1 = Math.min(W, Math.max(a, a + w));
   const y1 = Math.min(H, Math.max(b, b + h));
-  d.area = x1 > x0 && y1 > y0
-    ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
-    : null;
+  d.area = x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
 }
 stage.onpointerdown = (e) => {
   if (drag) return;
-  document.activeElement.blur();
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   stage.setPointerCapture(e.pointerId);
   let [x, y] = point(e),
     ix = Math.floor(x),
@@ -1124,7 +1133,7 @@ stage.onpointerdown = (e) => {
   const outside = ix < 0 || iy < 0 || ix >= W || iy >= H;
   if (tool === 1 || (tool === 0 && outside && e.button === 0)) {
     sel = null;
-    drag = { ...d, type: "rectangle" };
+    drag = { ...d, type: "rectangle", area: null };
     updateRectangle(drag, x, y, false);
     overlay();
     return;
@@ -1137,12 +1146,7 @@ stage.onpointerdown = (e) => {
   }
   if (tool === 8) {
     let rgba = ctx(art).getImageData(ix, iy, 1, 1).data;
-    setColor(
-      "#" +
-        Array.from(rgba.slice(0, 3), (n) =>
-          n.toString(16).padStart(2, "0"),
-        ).join(""),
-    );
+    setColor("#" + Array.from(rgba.slice(0, 3), (n) => n.toString(16).padStart(2, "0")).join(""));
     return;
   }
   if (tool === 4) {
@@ -1215,8 +1219,10 @@ stage.onpointermove = (e) => {
       for (let p of d.points) g.lineTo(...p);
       g.fill();
     } else {
-      const u = Math.round(d.x), v = Math.round(d.y);
-      let w = Math.round(x) - u, h = Math.round(y) - v;
+      const u = Math.round(d.x),
+        v = Math.round(d.y);
+      let w = Math.round(x) - u,
+        h = Math.round(y) - v;
       if (e.shiftKey) {
         const left = w < 0 || (w === 0 && u === W);
         const up = h < 0 || (h === 0 && v === H);
@@ -1237,6 +1243,7 @@ stage.onpointermove = (e) => {
     let b = d.selection,
       m = new DOMMatrix();
     if (d.type === "move") m.translateSelf(Math.round(dx), Math.round(dy));
+    else if (!b) return;
     else if (d.type === "scale") {
       let sx = Math.max(1, b.w + Math.round(dx)) / b.w,
         sy = Math.max(1, b.h + Math.round(dy)) / b.h;
@@ -1245,10 +1252,7 @@ stage.onpointermove = (e) => {
     } else {
       let cx = b.x + b.w / 2,
         cy = b.y + b.h / 2,
-        a =
-          ((Math.atan2(y - cy, x - cx) - Math.atan2(d.y - cy, d.x - cx)) *
-            180) /
-          Math.PI;
+        a = ((Math.atan2(y - cy, x - cx) - Math.atan2(d.y - cy, d.x - cx)) * 180) / Math.PI;
       if (e.shiftKey) a = Math.round(a / 15) * 15;
       m.translateSelf(cx, cy).rotateSelf(a).translateSelf(-cx, -cy);
     }
@@ -1276,11 +1280,7 @@ stage.onwheel = (e) => {
   let r = stage.getBoundingClientRect(),
     delta = e.deltaY * (e.deltaMode ? 18 : 1);
   if (e.ctrlKey || e.metaKey)
-    magnify(
-      zoom * Math.exp(-delta * 0.002),
-      e.clientX - r.left,
-      e.clientY - r.top,
-    );
+    magnify(zoom * Math.exp(-delta * 0.002), e.clientX - r.left, e.clientY - r.top);
   else {
     X -= e.deltaX + (e.shiftKey ? delta : 0);
     if (!e.shiftKey) Y -= delta;
@@ -1303,7 +1303,7 @@ function help() {
   );
   $("form button").remove();
 }
-const menus = {
+const menus: Record<string, [string, () => void, string?][]> = {
   ファイル: [
     ["新規作成", () => dimensions(0)],
     ["開く", open, "Ctrl+O"],
@@ -1352,7 +1352,7 @@ function closeMenu() {
   $(".menu")?.remove();
 }
 document.addEventListener("pointerdown", (e) => {
-  if (!e.target.closest(".menu,nav")) closeMenu();
+  if (e.target instanceof Element && !e.target.closest(".menu,nav")) closeMenu();
 });
 for (let [name, entries] of Object.entries(menus))
   button(
@@ -1389,9 +1389,11 @@ button(quick, "redo-2", "やり直し", () => undo(true)).id = "redo";
 divider(quick);
 button(quick, "folder-open", "開く", open, "開く");
 button(quick, "download", "保存", save, "保存", "primary");
-toolList.forEach(([ic, n, k], i) => {
-  if ([1, 5, 10].includes(i)) divider($("#tools"));
-  button($("#tools"), ic, n + " (" + k + ")", () => choose(i));
+document.querySelectorAll<HTMLButtonElement>("#tools button").forEach((button, i) => {
+  button.onclick = () => {
+    button.blur();
+    choose(i);
+  };
 });
 $("#colorHead").insertAdjacentHTML("afterbegin", icon("palette", 17));
 $("#layerHead").insertAdjacentHTML("afterbegin", icon("layers", 17));
@@ -1404,7 +1406,7 @@ for (let [id, ic, n, f] of [
   ["down", "arrow-down", "下へ", () => swap(-1)],
   ["merge", "combine", "下と結合", merge],
   ["remove", "trash-2", "削除", removeLayer],
-])
+] as const)
   button($("#actions"), ic, n, f).id = id;
 let bar = $("footer");
 bar.innerHTML =
@@ -1420,7 +1422,7 @@ bar.insertAdjacentHTML(
 button(bar, "plus", "拡大", () => magnify(zoom * 1.25));
 bar.insertAdjacentHTML("beforeend", '<output id="percent"></output><b></b>');
 button(bar, "maximize", "全体を表示", fit);
-$("#scale").oninput = (e) => magnify(2 ** e.target.value);
+$("#scale").oninput = () => magnify(2 ** $("#scale").valueAsNumber);
 let lastS = -Infinity,
   count = 0;
 window.onkeydown = (e) => {
@@ -1432,7 +1434,7 @@ window.onkeydown = (e) => {
   let k = e.key.toLowerCase(),
     ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && k === "v") return;
-  let commands = ctrl
+  let commands: Record<string, (() => void) | null> = ctrl
     ? {
         a: all,
         c: copy,

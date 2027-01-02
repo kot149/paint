@@ -1,18 +1,17 @@
 <!doctype html>
 <html lang="ja">
-  <meta charset="utf-8" /><meta
-    name="viewport"
-    content="width=device-width,initial-scale=1"
-  /><title>Paint — 画像エディター</title
-  ><link rel="stylesheet" href="style.css" />
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Paint &#8212; 画像エディター</title>
+    <link rel="stylesheet" href="./src/style.css" />
+    <script type="module" src="./src/app.ts"></script>
+  </head>
   <body>
     <header>
       <strong
         ><svg width="30" height="30" viewBox="0 0 30 30">
-          <path
-            fill="#ff8569"
-            d="M2 24 12 5Q15 0 18 5L20 9 11 26H4Q1 26 2 24"
-          />
+          <path fill="#ff8569" d="M2 24 12 5Q15 0 18 5L20 9 11 26H4Q1 26 2 24" />
           <path fill="#ffbc88" d="M14 26 22 12 29 24Q30 26 27 26" /></svg
         >Paint</strong
       >
@@ -23,7 +22,7 @@
     </header>
     <section id="options"></section>
     <main>
-      <aside id="tools"></aside>
+      <aside id="tools"><!--tools--></aside>
       <div id="stage">
         <div id="paper"><canvas id="art"></canvas></div>
         <canvas id="overlay"></canvas>
@@ -35,14 +34,10 @@
           <div id="hue"><i></i></div>
           <div class="row">
             <button id="chip" title="現在の色"></button
-            ><label class="field"
-              >#<input
-                id="hex"
-                maxlength="6"
-                aria-label="カラーコード" /></label
+            ><label class="field">#<input id="hex" maxlength="6" aria-label="カラーコード" /></label
             ><span class="grow"></span><span id="pip"></span>
           </div>
-          <div id="palette"></div>
+          <div id="palette"><!--palette--></div>
         </article>
         <h3 id="layerHead">レイヤー</h3>
         <div class="row opacity">
@@ -60,7 +55,5 @@
     <dialog><form></form></dialog>
     <input type="file" id="file" hidden accept="image/*,.paintproj" />
     <div id="toast"></div>
-    <script src="icons.js"></script>
-    <script src="app.js"></script>
   </body>
 </html>
