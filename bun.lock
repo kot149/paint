@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "paint",
+      "name": "pwaint",
       "devDependencies": {
         "@playwright/test": "^1.66.1",
         "@types/node": "^26.6.12",

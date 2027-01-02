@@ -51,7 +51,7 @@ export default defineConfig(({ mode }) => {
     build: { outDir: standalone ? "standalone" : "dist", copyPublicDir: !standalone },
     plugins: [
       {
-        name: "paint-controls",
+        name: "pwaint-controls",
         transformIndexHtml(html) {
           const page = html.replace("<!--tools-->", tools).replace("<!--palette-->", palette);
           if (!standalone) {
@@ -73,8 +73,8 @@ export default defineConfig(({ mode }) => {
             injectRegister: "inline",
             includeAssets: ["apple-touch-icon.png"],
             manifest: {
-              name: "Paint 画像エディター",
-              short_name: "Paint",
+              name: "Pwaint",
+              short_name: "Pwaint",
               lang: "ja",
               start_url: "./",
               scope: "./",

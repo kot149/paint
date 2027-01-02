@@ -894,7 +894,7 @@ async function openHandle(handle: FileSystemFileHandle) {
 async function openFile(file: File | undefined, paste = false, handle?: FileSystemFileHandle) {
   if (!file) return;
   try {
-    if (!paste && file.name.toLowerCase().endsWith(".paintproj")) {
+    if (!paste && file.name.toLowerCase().endsWith(".pwaint")) {
       const s = JSON.parse(await file.text());
       if (
         !Number.isInteger(s.W) ||
@@ -1365,7 +1365,7 @@ const menus: Record<string, [string, () => void, string?][]> = {
     ["開く", open, "Ctrl+O"],
     ["保存", save, "Ctrl+S"],
     ["PNG で保存", exportPNG, "Ctrl+Shift+S"],
-    ["プロジェクトを保存", () => download(projectBlob(), ".paintproj")],
+    ["プロジェクトを保存", () => download(projectBlob(), ".pwaint")],
   ],
   編集: [
     ["元に戻す", () => undo(), "Ctrl+Z"],

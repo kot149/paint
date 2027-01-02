@@ -2,7 +2,7 @@ export const fileTypes = {
   "image/png": [".png"],
   "image/jpeg": [".jpg", ".jpeg"],
   "image/webp": [".webp"],
-  "application/octet-stream": [".paintproj"],
+  "application/octet-stream": [".pwaint"],
 } satisfies Record<`${string}/${string}`, `.${string}`[]>;
 
 export interface SourceFile {

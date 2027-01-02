@@ -89,6 +89,7 @@ test("プロジェクトを開き直しても非表示レイヤーの画素と�
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "プロジェクトを保存" }).click();
   const file = await download;
+  expect(file.suggestedFilename()).toMatch(/\.pwaint$/);
   const path = testInfo.outputPath(file.suggestedFilename());
   await file.saveAs(path);
   await newImage(page);
@@ -103,7 +104,7 @@ test("プロジェクトを開き直しても非表示レイヤーの画素と�
 test("破損したプロジェクトを開いても編集中の画像を失わない", async ({ page }) => {
   await page.keyboard.press("Backspace");
   await page.locator("#file").setInputFiles({
-    name: "broken.paintproj",
+    name: "broken.pwaint",
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify({ W: 1, H: 1, idx: 0, layers: [{ c: "invalid" }] })),
   });

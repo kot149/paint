@@ -12,7 +12,7 @@ async function launch(page: Page, name: string, type: string, picker = false) {
         const image = canvas.toDataURL(type);
         const stream = await handle.createWritable();
         await stream.write(
-          name.endsWith(".paintproj")
+          name.endsWith(".pwaint")
             ? JSON.stringify({
                 W: 8,
                 H: 8,
@@ -78,7 +78,7 @@ for (const [name, type] of [
 }
 
 test("プロジェクトの上書きはレイヤー情報を保持し、外部変更を上書きしない", async ({ page }) => {
-  const name = "layers.paintproj";
+  const name = "layers.pwaint";
   await launch(page, name, "image/png");
   await page.getByRole("button", { name: "新規レイヤー" }).click();
   page.on("dialog", (dialog) => dialog.accept());
