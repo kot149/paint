@@ -1,5 +1,6 @@
 import { icon, toolList, type IconName } from "./tools";
 import type { Area, Drag, Layer, Region, Snapshot, Transform } from "./editor";
+import { encodeImage, fileTypes, sourceFile, type SourceFile } from "./files";
 
 function $<K extends keyof HTMLElementTagNameMap>(selector: K): HTMLElementTagNameMap[K];
 function $(selector: "#overlay" | "#art"): HTMLCanvasElement;
@@ -87,7 +88,7 @@ let W = 1200,
   size = 24,
   alpha = 100,
   tolerance = 35,
-  filename = "無題",
+  source: SourceFile = { name: "無題.png" },
   historyBack: Snapshot[] = [],
   future: Snapshot[] = [],
   drag: Drag | null = null,
@@ -128,7 +129,7 @@ function snapshot(): Snapshot {
     W,
     H,
     idx,
-    filename,
+    source,
     sel,
     layers: layers.map((l) => ({ ...l, c: clone(l.c) })),
   };
@@ -157,7 +158,7 @@ function undo(redo = false) {
   (redo ? historyBack : future).push(snapshot());
   let s = a.pop()!,
     fitNeeded = s.W !== W || s.H !== H;
-  ({ W, H, idx, filename, sel, layers } = s);
+  ({ W, H, idx, source, sel, layers } = s);
   if (fitNeeded) fit();
   refresh();
 }
@@ -170,7 +171,7 @@ function refresh() {
   draw();
   panel();
   $("#title").innerHTML = icon("image", 16);
-  $("#title").append(filename + ".png");
+  $("#title").append(source.name);
   $("#undo").disabled = !historyBack.length;
   $("#redo").disabled = !future.length;
 }
@@ -783,7 +784,7 @@ function dimensions(mode: 0 | 1 | 2) {
         if (create) {
           layers = [];
           idx = -1;
-          filename = "無題";
+          source = { name: "無題.png" };
           resize(w, h);
           layer("背景");
           if (v.bg === "白") {
@@ -823,34 +824,77 @@ function dimensions(mode: 0 | 1 | 2) {
   w.oninput = lock.onchange = () => linked(w, h, H / W);
   h.oninput = () => linked(h, w, W / H);
 }
-function download(blob: Blob, suffix: string) {
+function download(blob: Blob, suffix: string, name = source.name) {
   let a = el("a");
   a.href = URL.createObjectURL(blob);
-  a.download = filename + suffix;
+  a.download = name.replace(/\.[^.]*$/, "") + suffix;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
-function save() {
-  art.toBlob((b) => (b ? download(b, ".png") : toast("PNGを保存できませんでした")));
+function exportPNG() {
+  const name = source.name;
+  art.toBlob((b) => (b ? download(b, ".png", name) : toast("PNGを保存できませんでした")));
 }
-function project() {
-  download(
-    new Blob([
-      JSON.stringify({
-        W,
-        H,
-        idx,
-        layers: layers.map((l) => ({ ...l, c: l.c.toDataURL() })),
-      }),
-    ]),
-    ".paintproj",
-  );
+
+function projectBlob() {
+  return new Blob([
+    JSON.stringify({
+      W,
+      H,
+      idx,
+      layers: layers.map((l) => ({ ...l, c: l.c.toDataURL() })),
+    }),
+  ]);
 }
-async function openFile(file: File | undefined, paste = false) {
+
+let saving = false;
+async function save() {
+  if (saving) return;
+  const { name, target } = source;
+  if (!target) return exportPNG();
+  const { handle, type } = target;
+  const project = type === "application/octet-stream";
+  const detail = project
+    ? "レイヤーを含むプロジェクトを保存します。"
+    : "表示中のレイヤーを合成します。レイヤー情報や元画像のメタデータは残りません。" +
+      (type === "image/jpeg" ? "透明部分は白になります。" : "");
+  if (!confirm(`「${name}」を上書きしますか？\\n${detail}`)) return;
+  saving = true;
+  try {
+    const [permission, blob] = await Promise.all([
+      handle.requestPermission({ mode: "readwrite" }),
+      project ? projectBlob() : encodeImage(art, type),
+    ]);
+    if (permission !== "granted") return toast("書き込みが許可されませんでした");
+    const file = await handle.getFile();
+    if (file.lastModified !== target.lastModified || file.size !== target.size)
+      return toast("元ファイルが変更されています。別のファイルに保存してください");
+    const stream = await handle.createWritable();
+    await stream.write(blob);
+    await stream.close();
+    const saved = await handle.getFile();
+    target.lastModified = saved.lastModified;
+    target.size = saved.size;
+    toast(`${name} を保存しました`);
+  } catch {
+    toast("上書きできませんでした。ファイルメニューから別のファイルに保存してください");
+  } finally {
+    saving = false;
+  }
+}
+
+async function openHandle(handle: FileSystemFileHandle) {
+  try {
+    await openFile(await handle.getFile(), false, handle);
+  } catch {
+    toast("ファイルを開けませんでした");
+  }
+}
+
+async function openFile(file: File | undefined, paste = false, handle?: FileSystemFileHandle) {
   if (!file) return;
   try {
-    let name = file.name.replace(/\.[^.]*$/, "");
-    if (!paste && file.name.endsWith(".paintproj")) {
+    if (!paste && file.name.toLowerCase().endsWith(".paintproj")) {
       const s = JSON.parse(await file.text());
       if (
         !Number.isInteger(s.W) ||
@@ -886,7 +930,7 @@ async function openFile(file: File | undefined, paste = false) {
         W = s.W;
         H = s.H;
         sel = null;
-        filename = name;
+        source = sourceFile(file, handle);
         fit();
       });
       return;
@@ -898,7 +942,7 @@ async function openFile(file: File | undefined, paste = false) {
       layers = [];
       idx = -1;
       resize(im.width, im.height);
-      filename = name;
+      source = sourceFile(file, handle);
       layer("背景");
       ctx(active()).drawImage(im, 0, 0);
     });
@@ -1018,9 +1062,13 @@ $("#file").onchange = () => {
   input.value = "";
 };
 window.ondragover = (e) => e.preventDefault();
-window.ondrop = (e) => {
+window.ondrop = async (e) => {
   e.preventDefault();
-  void openFile(e.dataTransfer?.files[0]);
+  const file = e.dataTransfer?.files[0];
+  const item = Array.from(e.dataTransfer?.items ?? []).find((item) => item.kind === "file");
+  const handle = await item?.getAsFileSystemHandle?.().catch(() => null);
+  if (handle?.kind === "file" && handle instanceof FileSystemFileHandle) await openHandle(handle);
+  else await openFile(file);
 };
 function maskRect(x: number, y: number, w: number, h: number) {
   let c = maskCanvas();
@@ -1287,8 +1335,16 @@ stage.onwheel = (e) => {
     position();
   }
 };
-function open() {
-  $("#file").click();
+async function open() {
+  if (typeof showOpenFilePicker !== "function") return $("#file").click();
+  try {
+    const [handle] = await showOpenFilePicker({
+      types: [{ description: "画像・プロジェクト", accept: fileTypes }],
+    });
+    await openHandle(handle);
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === "AbortError")) $("#file").click();
+  }
 }
 function clearSelection() {
   sel = null;
@@ -1307,8 +1363,9 @@ const menus: Record<string, [string, () => void, string?][]> = {
   ファイル: [
     ["新規作成", () => dimensions(0)],
     ["開く", open, "Ctrl+O"],
-    ["PNG で保存", save, "Ctrl+S"],
-    ["プロジェクトを保存", project],
+    ["保存", save, "Ctrl+S"],
+    ["PNG で保存", exportPNG, "Ctrl+Shift+S"],
+    ["プロジェクトを保存", () => download(projectBlob(), ".paintproj")],
   ],
   編集: [
     ["元に戻す", () => undo(), "Ctrl+Z"],
@@ -1438,7 +1495,7 @@ window.onkeydown = (e) => {
     ? {
         a: all,
         c: copy,
-        s: save,
+        s: e.shiftKey ? exportPNG : save,
         o: open,
         z: () => undo(e.shiftKey),
         y: () => undo(true),
@@ -1482,3 +1539,12 @@ choose(5);
 setColor(color);
 fit();
 refresh();
+
+interface FileLaunchQueue {
+  setConsumer(callback: (launch: { files: FileSystemFileHandle[] }) => void): void;
+}
+
+const { launchQueue } = window as Window & { launchQueue?: FileLaunchQueue };
+launchQueue?.setConsumer(({ files }) => {
+  if (files[0]) void openHandle(files[0]);
+});

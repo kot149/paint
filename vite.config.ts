@@ -2,7 +2,10 @@ import { readFileSync } from "node:fs";
 import { defineConfig } from "vite-plus";
 import { VitePWA } from "vite-plugin-pwa";
 import { viteSingleFile } from "vite-plugin-singlefile";
+import { fileTypes } from "./src/files.ts";
 import { icon, toolList } from "./src/tools.ts";
+
+const fileHandler = { action: "./", accept: fileTypes, launch_type: "multiple-clients" };
 
 const tools = toolList
   .map(([name, title, key], i) => {
@@ -76,6 +79,7 @@ export default defineConfig(({ mode }) => {
               start_url: "./",
               scope: "./",
               display: "standalone",
+              file_handlers: [fileHandler],
               background_color: "#24252b",
               theme_color: "#24252b",
               icons: [

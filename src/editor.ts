@@ -1,3 +1,5 @@
+import type { SourceFile } from "./files";
+
 export interface Layer {
   name: string;
   c: HTMLCanvasElement;
@@ -26,7 +28,7 @@ export interface Snapshot {
   W: number;
   H: number;
   idx: number;
-  filename: string;
+  source: SourceFile;
   layers: Layer[];
   sel: Region | null;
 }

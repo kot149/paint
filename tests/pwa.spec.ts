@@ -5,6 +5,8 @@ test("インストール先からオフラインで起動して描画できる",
   const session = await context.newCDPSession(page);
   const { installabilityErrors } = await session.send("Page.getInstallabilityErrors");
   expect(installabilityErrors).toEqual([]);
+  const { manifest } = await session.send("Page.getAppManifest");
+  expect(manifest.fileHandlers).toMatchObject([{ action: page.url() }]);
   const launch = await page.evaluate(async () => {
     const registration = await navigator.serviceWorker.ready;
     const url = document.querySelector<HTMLLinkElement>('link[rel="manifest"]')!.href;
