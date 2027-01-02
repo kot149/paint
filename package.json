@@ -8,12 +8,14 @@
     "format": "vp fmt",
     "check": "vp check --deny-warnings",
     "typecheck": "tsc --noEmit",
+    "test": "playwright test",
     "dev": "vite",
     "build": "bun run typecheck && vite build",
     "preview": "vite preview",
     "standalone": "bun run typecheck && vite build --mode standalone && mv standalone/index.html image-editor.html"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",

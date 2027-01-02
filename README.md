@@ -52,9 +52,12 @@ bun run dev
 | `bun run format`     | Oxfmtでファイルを整形                                               |
 | `bun run check`      | フォーマット・lint・型をまとめてチェック                            |
 | `bun run typecheck`  | TypeScriptの型チェック                                              |
+| `bun run test`       | 本番ビルドをChromiumで開き、画像編集と保存・復元をテスト            |
 | `bun run build`      | 型チェック後、ツール一覧とパレットを含む静的サイトを `dist/` に生成 |
 | `bun run preview`    | ビルドしたサイトをローカルで確認                                    |
 | `bun run standalone` | オフラインで開ける単一ファイル `image-editor.html` を生成           |
+
+テストの初回実行前に `bun run playwright install --only-shell chromium` でテスト用ブラウザーをインストールしてください。
 
 `bun install` で `prepare` が実行されない環境では、初回に `bun run prepare` でVite+のGitフックを設定してください。コミット前にステージしたファイルを自動整形し、lintで自動修正できる箇所を直します。警告やエラーが残るとコミットを中止します。
 
