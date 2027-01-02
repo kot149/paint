@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vite-plus";
+import { VitePWA } from "vite-plugin-pwa";
 import { viteSingleFile } from "vite-plugin-singlefile";
 import { icon, toolList } from "./src/tools.ts";
 
@@ -50,12 +51,39 @@ export default defineConfig(({ mode }) => {
         name: "paint-controls",
         transformIndexHtml(html) {
           const page = html.replace("<!--tools-->", tools).replace("<!--palette-->", palette);
-          if (!standalone) return page;
+          if (!standalone) {
+            return {
+              html: page,
+              tags: [
+                { tag: "link", attrs: { rel: "apple-touch-icon", href: "./apple-touch-icon.png" } },
+              ],
+            };
+          }
           const license = readFileSync("public/lucide-LICENSE.txt", "utf8");
           return `${page}\n<!--\n${license}\n-->\n`;
         },
       },
-      standalone && viteSingleFile(),
+      standalone
+        ? viteSingleFile()
+        : VitePWA({
+            scope: "./",
+            injectRegister: "inline",
+            includeAssets: ["apple-touch-icon.png"],
+            manifest: {
+              name: "Paint 画像エディター",
+              short_name: "Paint",
+              lang: "ja",
+              start_url: "./",
+              scope: "./",
+              display: "standalone",
+              background_color: "#24252b",
+              theme_color: "#24252b",
+              icons: [
+                { src: "icon-192.png", sizes: "192x192", type: "image/png" },
+                { src: "icon-512.png", sizes: "512x512", type: "image/png" },
+              ],
+            },
+          }),
     ],
   };
 });
